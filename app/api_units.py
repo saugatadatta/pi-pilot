@@ -215,6 +215,13 @@ def describe(sched):
         return "Every minute"
     if mi.startswith("*/") and h == "*" and dom == mon == dow == "*":
         return f"Every {mi[2:]} minutes"
+    st = re.fullmatch(r"(\d+)(?:-\d+)?/(\d+)", mi)   # '5-55/10' or '5/10' -> every 10 minutes from :05
+    if st and h == "*" and dom == mon == dow == "*":
+        a, n = int(st.group(1)), int(st.group(2))
+        return f"Every {n} minutes" + (f", from {a} min past" if a else "")
+    st = re.fullmatch(r"(\d+)(?:-\d+)?/(\d+)", h)    # '0 2-22/4 * * *' -> every 4 hours from 02:00
+    if st and mi.isdigit() and dom == mon == dow == "*":
+        return f"Every {int(st.group(2))} hours from {int(st.group(1)):02d}:{int(mi):02d}"
     if mi.isdigit() and h == "*" and dom == mon == dow == "*":
         return "Every hour" if int(mi) == 0 else f"Every hour at {int(mi)} min past"
     if mi.isdigit() and h.startswith("*/") and dom == mon == dow == "*":
@@ -278,11 +285,29 @@ def describe_calendar(spec):
     if not m:
         return s
     dow, year, mon, dom, h, mi = m.groups()
+    every_day = not dow and dom == mon == "*"
+    on_days = ""
+    if dow and dom == mon == "*" and _days(dow):   # 'Mon *-*-* *:00/10' -> '…, on Monday'
+        on_days = ", on " + ("weekdays" if _days(dow) == "weekday" else _days(dow))
+        every_day = True
+    if h == "*" and mi == "*":
+        return "Every minute" + on_days if every_day else s
+    st = re.fullmatch(r"(\d+)/(\d+)", mi)
+    if h == "*" and st:   # '*:00/10' -> every 10 minutes, '*:05/15' -> every 15 minutes from :05
+        a, n = int(st.group(1)), int(st.group(2))
+        when = "Every minute" if n == 1 else f"Every {n} minutes" + (f", from {a} min past" if a else "")
+        return when + on_days if every_day else s
+    st = re.fullmatch(r"(\d+)/(\d+)", h)
+    if st and mi.isdigit():   # '00/6:30' -> every 6 hours from 00:30
+        a, n = int(st.group(1)), int(st.group(2))
+        return (f"Every {n} hours from {a:02d}:{int(mi):02d}" if n > 1 else f"Every hour at {int(mi)} min past") + on_days if every_day else s
+    if on_days:
+        every_day = False   # the plain-time forms below name the days themselves
     if h == "*" and mi.isdigit():
         when = "Every hour" if int(mi) == 0 else f"Every hour at {int(mi)} min past"
-        return when if not dow and dom == mon == "*" else s
+        return when + on_days if (not dow or on_days) and dom == mon == "*" else s
     if h.startswith("*/") and mi.isdigit():
-        return f"Every {h[2:]} hours" if not dow and dom == mon == "*" else s
+        return f"Every {h[2:]} hours" + on_days if (not dow or on_days) and dom == mon == "*" else s
     t = _times(h, mi)
     if not t:
         return s

@@ -162,7 +162,20 @@ function openMenu(html, x, y, onPick) {
   tip.classList.remove("on");
 }
 function closeMenu() { menu.classList.remove("on"); menuPick = null; }
-function menuAt(btn, html, onPick, w = 230) { const r = btn.getBoundingClientRect(); openMenu(html, r.right - w, r.bottom + 6, onPick); }
+// Opens a menu under the button that asked for it, its right edge on the button's. A screen may have redrawn its
+// rows (to highlight the picked one) since the click, so find the same button again before measuring it.
+function menuAt(btn, html, onPick) {
+  if (!btn.isConnected) {
+    const a = [...btn.attributes].find(x => x.name.startsWith("data-") && !["data-tip", "data-menu-btn"].includes(x.name));
+    const again = a && document.querySelector(`[${a.name}="${CSS.escape(a.value)}"]`);
+    if (again) btn = again;
+  }
+  const r = btn.getBoundingClientRect();
+  openMenu(html, r.right, r.bottom + 6, onPick);
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + "px";
+  if (r.bottom + 6 + h > innerHeight - 8) menu.style.top = Math.max(8, r.top - h - 6) + "px";   // no room below: open upwards
+}
 menu.addEventListener("click", e => {
   const b = e.target.closest("button[data-v]"); if (!b || b.disabled) return;
   const fn = menuPick; closeMenu(); if (fn) fn(b.dataset.v, b);

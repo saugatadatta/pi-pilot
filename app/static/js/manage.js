@@ -307,7 +307,24 @@ function renderAuto(a) {
     });
   };
 }
+async function loadSysVer() {
+  $("#fwmTitle").textContent = "System Version";
+  const v = await load($("#fwmBox"), () => api("/api/updates/system")); if (!v) return;
+  const when = t => t ? new Date(t * 1000).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : null;
+  $("#fwmAside").innerHTML = v.reboot ? '<span class="warn">Restart Needed</span>' : "Up To Date";
+  $("#fwmBox").innerHTML = ledger([
+    v.os && ["Operating System", esc(v.os)],
+    v.kernel && ["Running Kernel", `<span class="mono">${esc(v.kernel)}</span>`],
+    v.kernel_waiting && ["Newest Installed Kernel", `<span class="mono">${esc(v.newest)}</span>`, "warn"],
+    v.reboot && ["Restart To Finish", v.pkgs.length ? esc(v.pkgs.slice(0, 6).join(", ") + (v.pkgs.length > 6 ? ` and ${v.pkgs.length - 6} more` : "")) : "Updates are waiting for a restart", "warn"],
+    v.last_apt && ["Last Software Change", esc(when(v.last_apt))],
+    v.boot && ["Running Since", esc(when(v.boot))],
+  ].filter(Boolean)) + (v.reboot ? `<div style="padding-top:10px"><button class="btn sm" data-goto="system">Restart In System And Power…</button></div>` : "");
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-goto]"); if (b) go(b.dataset.goto); });
 async function loadFwm() {
+  if (!INFO.pi) return loadSysVer();
+  $("#fwmTitle").textContent = "Firmware";
   if (!HAS["rpi-eeprom-update"]) { $("#fwmAside").textContent = "rpi-eeprom not installed"; $("#fwmBox").innerHTML = ""; return; }
   const f = await load($("#fwmBox"), () => api("/api/updates/firmware")); if (!f) return;
   $("#fwmAside").textContent = f.update ? "Update Available" : "Up To Date";

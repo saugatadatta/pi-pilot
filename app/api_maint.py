@@ -284,6 +284,23 @@ def register(app):
                             "by": e.get("Requested-By", ""), "changes": changes})
         return json_response({"history": list(reversed(out))[:60]})
 
+    @app.route("GET", "/api/updates/system")
+    async def system_version(req):
+        """For servers without Pi firmware: OS, the running and newest installed kernel, and whether a restart is waiting."""
+        r = await host.run(r"""(. /etc/os-release 2>/dev/null; echo "os=$PRETTY_NAME"); echo "kernel=$(uname -r)"
+echo "newest=$(ls -1 /boot/vmlinuz-* 2>/dev/null | sed 's|^/boot/vmlinuz-||' | sort -V | tail -1)"
+[ -f /var/run/reboot-required ] && echo "reboot=1"
+echo "pkgs=$(sort -u /var/run/reboot-required.pkgs 2>/dev/null | tr '\n' ' ')"
+echo "lastapt=$(stat -c %Y /var/log/apt/history.log 2>/dev/null)"
+echo "boot=$(awk '/^btime/{print $2}' /proc/stat)" """, timeout=20)
+        d = dict(ln.split("=", 1) for ln in r.out.splitlines() if "=" in ln)
+        kernel, newest = d.get("kernel", ""), d.get("newest", "")
+        return json_response({"os": d.get("os") or None, "kernel": kernel or None, "newest": newest or None,
+                              "kernel_waiting": bool(newest and kernel and newest != kernel),
+                              "reboot": d.get("reboot") == "1" or bool(newest and kernel and newest != kernel),
+                              "pkgs": d.get("pkgs", "").split(), "last_apt": int(d["lastapt"]) if d.get("lastapt", "").isdigit() else None,
+                              "boot": int(d["boot"]) if d.get("boot", "").isdigit() else None})
+
     @app.route("GET", "/api/updates/firmware")
     async def firmware(req):
         r = await host.run("rpi-eeprom-update 2>&1; echo '#CFG'; grep -E '^FIRMWARE_RELEASE_STATUS' /etc/default/rpi-eeprom-update 2>/dev/null", sudo=True, timeout=30)
