@@ -5,6 +5,8 @@ import json
 import re
 import time
 
+import imgcheck
+from ctx import current
 from host import host, q, HostError, mask_cmd
 from jobs import jobs
 from web import HTTPError, SSE, Stream, json_response
@@ -85,8 +87,19 @@ def register(app):
         await check_name(name)
         r = await host.run(f"docker inspect {q(name)}", timeout=15, check=True)
         d = json.loads(r.out)[0]
-        env = d.get("Config", {}).get("Env") or []
-        d["Config"]["Env"] = [e.split("=", 1)[0] + "=••••••" if SECRET_RX.search(e.split("=", 1)[0]) else e for e in env]
+        cfg = d.setdefault("Config", {})
+        env = cfg.get("Env") or []
+        # Read Only users see variable names only; admins see values except ones whose name looks secret
+        ro = req.role != "admin"
+        cfg["Env"] = [e.split("=", 1)[0] + "=••••••" if ro or SECRET_RX.search(e.split("=", 1)[0]) else e for e in env]
+        # command lines can carry tokens (cloudflared --token …): mask them like everywhere else
+        for k in ("Cmd", "Entrypoint"):
+            if isinstance(cfg.get(k), list):
+                cfg[k] = mask_cmd(" ".join(cfg[k])).split(" ")
+        if isinstance(d.get("Args"), list):
+            d["Args"] = mask_cmd(" ".join(d["Args"])).split(" ")
+        if isinstance(cfg.get("Labels"), dict):
+            cfg["Labels"] = {k: "••••••" if SECRET_RX.search(k.rsplit(".", 1)[-1]) else v for k, v in cfg["Labels"].items()}
         return json_response(d)
 
     @app.route("GET", "/api/containers/{name}/shells")
@@ -274,7 +287,51 @@ def register(app):
             job.log(f"{ref}: {'newer image downloaded' if it['fresh'] else 'already up to date'}")
             job.set(items=items)
         fresh = [i for i in items if i["fresh"]]
+        imgcheck.forget(current().id, [i["image"] for i in items])
         return {"fresh": [n for i in fresh for n in i["names"]], "bytes": sum(i["total"] for i in fresh)}
+
+    @app.route("GET", "/api/images/updates")
+    async def updates(req):
+        """For each image the containers use: does its registry have a newer one? (fresh=1 skips the 6-hour cache)"""
+        fresh = req.query.get("fresh") == "1"
+        refs = sorted({c["image"] for c in map(summarize, await inspect_all()) if c["image"] and not c["image"].startswith("sha256:")})
+        if not refs:
+            return json_response({"images": {}, "checked": time.time()})
+        r = await host.run("for r in " + " ".join(q(x) for x in refs) + "; do docker image inspect --format '{{.Id}} {{json .RepoDigests}}' \"$r\" 2>/dev/null || echo; done", timeout=30)
+        lines = (r.out or "").splitlines()
+        images = {}
+        for ref, ln in zip(refs, lines + [""] * len(refs)):
+            iid, _, dj = ln.strip().partition(" ")
+            try:
+                digests = json.loads(dj) if dj else []
+            except ValueError:
+                digests = []
+            if iid:
+                images[ref] = {"id": iid, "digests": digests or []}
+        sid = current().id
+        digests, todo = {}, []
+        for ref, d in images.items():
+            hit = imgcheck.cached(sid, ref, fresh) if d["digests"] else (None, None)
+            if hit:
+                digests[ref] = hit
+            else:
+                todo.append(ref)
+        if todo:
+            # Ask from the server itself: it is the machine that pulls, so its network and DNS are the right ones.
+            script = open(imgcheck.__file__, encoding="utf-8").read()
+            rr = await host.run("python3 -I - " + q(json.dumps(todo)), input=script, timeout=60)
+            try:
+                got = json.loads(rr.out.strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                got = {ref: (None, "Couldn't check from this server" + (" (no python3)" if "python3" in rr.err else "")) for ref in todo}
+            for ref in todo:
+                dg, err = got.get(ref) or (None, "Not checked")
+                imgcheck.remember(sid, ref, dg, err)
+                digests[ref] = (dg, err)
+        res = imgcheck.compare(images, digests)
+        for ref in refs:
+            res.setdefault(ref, {"state": "unknown", "why": "Image not found on this server"})
+        return json_response({"images": res, "checked": time.time()})
 
     @app.route("GET", "/api/images/unused")
     async def unused(req):

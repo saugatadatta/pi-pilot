@@ -79,6 +79,13 @@ on("change", async (f, v) => {
 });
 async function startTotp() {
   $("#qr").innerHTML = ""; $("#secret").textContent = "…"; clearOtp("#otpSetup");
+  // Read Only users may skip two-step sign-in; admins can't
+  call("/api/auth/state").then(st => {
+    const ro = st.role === "ro";
+    $("[data-skip2fa]").hidden = !ro;
+    $("#totpLead").textContent = ro ? "Optional for Read Only users, and safer with it. Scan this with an authenticator app, such as Microsoft Authenticator, Google Authenticator or 2FAS, or skip it for now."
+      : "Required for every Pi Pilot admin. Scan this with an authenticator app, such as Microsoft Authenticator, Google Authenticator or 2FAS.";
+  }).catch(() => {});
   try { const d = await call("/api/auth/totp/new", {}); $("#qr").innerHTML = d.qr; $("#secret").textContent = d.secret; $("#acct").textContent = d.account; }
   catch (e) { fail($('form[data-sp="totp"]'), e); }
 }
@@ -118,6 +125,10 @@ $("#rcAck").addEventListener("change", e => { $("#rcDone").disabled = !e.target.
 
 document.addEventListener("click", async e => {
   const g = e.target.closest("[data-go]"); if (g) { show(g.dataset.go); return; }
+  if (e.target.closest("[data-skip2fa]")) {
+    try { await call("/api/auth/totp/skip", {}); location.href = "/"; } catch (err) { fail($('form[data-sp="totp"]'), err); }
+    return;
+  }
   if (e.target.closest("[data-restart]")) { await call("/api/auth/logout", {}).catch(() => {}); flow = "normal"; show("password"); }
 });
 

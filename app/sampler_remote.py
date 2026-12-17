@@ -115,6 +115,8 @@ def cpu_times():
             v = list(map(int, p[1:9]))
             idle = v[3] + v[4]
             out[p[0]] = (sum(v), idle)
+            if p[0] == "cpu":   # user+nice, system, iowait, irq+softirq, steal
+                out["split"] = (v[0] + v[1], v[2], v[4], v[5] + v[6], v[7], sum(v))
         elif ln.startswith("ctxt"):
             out["ctxt"] = int(ln.split()[1])
         elif ln.startswith("intr"):
@@ -134,7 +136,7 @@ def vmstat():
     m = {}
     for ln in rd("/proc/vmstat").splitlines():
         k, _, v = ln.partition(" ")
-        if k in ("pgfault", "oom_kill", "pgmajfault"):
+        if k in ("pgfault", "oom_kill", "pgmajfault", "pswpin", "pswpout"):
             m[k] = int(v)
     return m
 
@@ -148,16 +150,31 @@ def diskstat():
 
 
 def netdev(path="/proc/net/dev", iface=None):
-    rx = tx = drop = 0
+    rx = tx = drop = rxp = txp = err = 0
     for ln in rd(path).splitlines()[2:]:
         name, _, rest = ln.partition(":")
         name = name.strip()
         if name == "lo" or (iface and name != iface):
             continue
         p = rest.split()
-        if len(p) >= 9:
-            rx += int(p[0]); tx += int(p[8]); drop += int(p[3])
-    return rx, tx, drop
+        if len(p) >= 11:
+            rx += int(p[0]); tx += int(p[8]); drop += int(p[3]) + int(p[11] if len(p) > 11 else 0)
+            rxp += int(p[1]); txp += int(p[9]); err += int(p[2]) + int(p[10])
+    return rx, tx, drop, rxp, txp, err
+
+
+def bridges():
+    """Bytes in and out of each Docker bridge (docker0, br-…): traffic of the containers on that network."""
+    out = {}
+    for ln in rd("/proc/net/dev").splitlines()[2:]:
+        name, _, rest = ln.partition(":")
+        name = name.strip()
+        # Docker names its bridges docker0 or br-<id>, or whatever a network's bridge.name option says
+        if name == "docker0" or name.startswith("br-") or os.path.isdir(f"/sys/class/net/{name}/bridge"):
+            p = rest.split()
+            if len(p) >= 9:
+                out[name] = (int(p[0]), int(p[8]))
+    return out
 
 
 def vc(*args):
@@ -250,6 +267,10 @@ def sample(dt):
             tot = a[0] - b[0]
             return round(100.0 * (1 - (a[1] - b[1]) / tot), 1) if tot > 0 else 0.0
         out["cpu"] = pct("cpu")
+        a, b = ct.get("split"), pc.get("split")
+        if a and b and a[5] > b[5]:
+            tot = a[5] - b[5]
+            out["cpus"] = {k: round(100.0 * (a[i] - b[i]) / tot, 1) for i, k in enumerate(("u", "s", "io", "irq", "st"))}
         out["cores"] = [pct(f"cpu{i}") for i in range(NCPU)]
         out["ctx"] = round((ct["ctxt"] - pc["ctxt"]) / dt)
         out["intr"] = round((ct["intr"] - pc["intr"]) / dt)
@@ -274,9 +295,14 @@ def sample(dt):
     mem = {"total": m.get("MemTotal", 0), "avail": m.get("MemAvailable", 0), "free": m.get("MemFree", 0),
            "cached": m.get("Cached", 0) + m.get("SReclaimable", 0) + m.get("Buffers", 0),
            "shared": m.get("Shmem", 0), "swap_t": m.get("SwapTotal", 0), "swap_u": m.get("SwapTotal", 0) - m.get("SwapFree", 0),
-           "oom": vm.get("oom_kill", 0)}
+           "oom": vm.get("oom_kill", 0), "buf": m.get("Buffers", 0), "slab": m.get("Slab", 0), "dirty": m.get("Dirty", 0),
+           "commit": m.get("Committed_AS", 0), "climit": m.get("CommitLimit", 0), "anon": m.get("AnonPages", 0)}
     if "vm" in prev:
-        mem["pgf"] = round((vm.get("pgfault", 0) - prev["vm"].get("pgfault", 0)) / dt)
+        pv = prev["vm"]
+        mem["pgf"] = round((vm.get("pgfault", 0) - pv.get("pgfault", 0)) / dt)
+        mem["majf"] = round((vm.get("pgmajfault", 0) - pv.get("pgmajfault", 0)) / dt)
+        mem["swin"] = round((vm.get("pswpin", 0) - pv.get("pswpin", 0)) * PAGE / dt)
+        mem["swout"] = round((vm.get("pswpout", 0) - pv.get("pswpout", 0)) * PAGE / dt)
     prev["vm"] = vm
     out["mem"] = mem
 
@@ -286,14 +312,21 @@ def sample(dt):
         ios = (d[0] - p[0]) + (d[4] - p[4])
         out["disk"] = {"r": round((d[2] - p[2]) * 512 / dt), "w": round((d[6] - p[6]) * 512 / dt),
                        "busy": round(min(100.0, (d[9] - p[9]) / (dt * 10)), 1),
-                       "resp": round(((d[3] - p[3]) + (d[7] - p[7])) / ios, 1) if ios else 0.0, "q": d[8]}
+                       "resp": round(((d[3] - p[3]) + (d[7] - p[7])) / ios, 1) if ios else 0.0, "q": d[8],
+                       "ri": round((d[0] - p[0]) / dt), "wi": round((d[4] - p[4]) / dt), "rt": d[2] * 512, "wt": d[6] * 512}
     prev["disk"] = d
 
     n = netdev(iface=IFACE)
     if "net" in prev:
         p = prev["net"]
-        out["net"] = {"rx": round((n[0] - p[0]) / dt), "tx": round((n[1] - p[1]) / dt), "drop": n[2]}
+        out["net"] = {"rx": round((n[0] - p[0]) / dt), "tx": round((n[1] - p[1]) / dt), "drop": n[2],
+                      "rxp": round((n[3] - p[3]) / dt), "txp": round((n[4] - p[4]) / dt), "err": n[5], "rxt": n[0], "txt": n[1]}
     prev["net"] = n
+    br = bridges()
+    if br and "br" in prev:
+        out["brs"] = {k: [round((v[0] - prev["br"][k][0]) / dt), round((v[1] - prev["br"][k][1]) / dt), v[0], v[1]]
+                      for k, v in br.items() if k in prev["br"]}
+    prev["br"] = br
 
     procs = []
     nthr = 0
@@ -364,7 +397,7 @@ def sample(dt):
             continue
         if ns == HOSTNS:
             continue
-        rx, tx, _ = netdev(f"/proc/{pid}/net/dev")
+        rx, tx = netdev(f"/proc/{pid}/net/dev")[:2]
         cn[cg] = (rx, tx)
     out["cnet"] = {cg: [round((v[0] - pcn[cg][0]) / dt), round((v[1] - pcn[cg][1]) / dt)] for cg, v in cn.items() if cg in pcn}
     prev["cnet"] = cn

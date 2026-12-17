@@ -489,6 +489,9 @@ def register(app):
     @app.route("GET", "/api/notes")
     async def notes(req):
         n = store.get("notes") or []
+        if req.role != "admin":
+            # a read-only user's "read" marks are their own: they never change what admins see
+            n = [dict(x, read=x.get("read") or req.user in (x.get("seen") or [])) for x in n]
         return json_response({"notes": n[:80], "unread": sum(1 for x in n if not x.get("read"))})
 
     @app.route("POST", "/api/notes/read")
@@ -497,7 +500,10 @@ def register(app):
         n = store.get("notes") or []
         for x in n:
             if b.get("all") or x["id"] == b.get("id"):
-                x["read"] = True
+                if req.role == "admin":
+                    x["read"] = True
+                elif req.user not in (x.get("seen") or []):
+                    x["seen"] = (x.get("seen") or []) + [req.user]
         store.put("notes", n)
         return json_response({"ok": True})
 

@@ -55,7 +55,7 @@
   <!-- set up the authenticator app -->
   <form data-sp="totp">
     <h3>Set Up Two-Step Sign-In</h3>
-    <p class="lead">Required for every Pi Pilot user. Scan this with an authenticator app, such as Microsoft Authenticator, Google Authenticator or 2FAS.</p>
+    <p class="lead" id="totpLead">Required for every Pi Pilot admin. Scan this with an authenticator app, such as Microsoft Authenticator, Google Authenticator or 2FAS.</p>
     <div class="enrol">
       <div class="qr" id="qr" role="img" aria-label="QR code for your authenticator app"></div>
       <div>
@@ -67,7 +67,7 @@
     </div>
     <div class="field"><span>Code From The App</span><div class="otp sm" id="otpSetup"></div></div>
     <p class="err" hidden></p>
-    <div class="btns"><button type="button" class="btn" data-restart>Start Again</button><span class="grow"></span><button class="btn primary">Verify</button></div>
+    <div class="btns"><button type="button" class="btn" data-restart>Start Again</button><span class="grow"></span><button type="button" class="btn" data-skip2fa hidden>Skip For Now</button><button class="btn primary">Verify</button></div>
   </form>
 
   <!-- recovery codes, shown once -->

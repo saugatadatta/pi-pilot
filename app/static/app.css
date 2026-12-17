@@ -937,3 +937,19 @@ table:not(#procTable):not([data-nosort]) thead th:not(.acts):not(:empty):hover {
 .otp { min-width: 0; }
 .otp input { width: 0; flex: 1 1 0; }
 .field > .otp { margin-top: 0; }
+
+/* Performance: Docker networks under the network panel */
+.dnets { border: 1px solid var(--border); overflow-x: auto; margin-bottom: 4px; }
+.dnets table { min-width: 0; width: 100%; }
+.dnets td.dncs { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ledgers > .ledger + .ledger { margin-top: 0; }
+.ledgers > .ledger:not(:last-child) > div:last-child { border-bottom: 1px solid var(--rowline); }
+#perfBody dl.ledger dt { flex: 0 0 auto; }
+#perfBody dl.ledger dd { min-width: 0; overflow-wrap: anywhere; padding: 6px 0; }
+
+/* Containers: image update badge beside the name */
+.ibadge { display: inline-block; margin-left: 8px; padding: 1px 6px; font-size: 11px; font-weight: 600; line-height: 16px; vertical-align: 1px; border: 1px solid currentColor; }
+.ibadge.ok { color: var(--ok); background: var(--ok-soft); }
+.ibadge.warn { color: var(--warn); background: var(--warn-soft); }
+.ibadge.off { color: var(--muted); background: transparent; font-weight: 500; }
+.dnets td.n, .dnets th.n { white-space: nowrap; }

@@ -26,8 +26,8 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   temperature on a VM without a sensor, no Docker screen without Docker, Raspberry Pi tools only on a Pi.
 - **Built-in terminal.** Real terminal tabs (xterm.js) to the server or into a container, with a shell picker for
   containers, copy and paste, a pop-out window and an extra key row on phones.
-- **Admin and read-only users, two-step sign-in for everyone.** Authenticator-app codes (TOTP) are required, with
-  recovery codes. Risky changes ask for a fresh code first.
+- **Admin and read-only users, two-step sign-in.** Authenticator-app codes (TOTP) with recovery codes are required
+  for admins; Read Only users may skip them. Risky changes ask for a fresh code first.
 - **fwknop port knocking.** For servers whose SSH port stays closed until a signed fwknop packet opens it. Read the
   keys from the fwknop client's QR code.
 - **Phone and tablet friendly.** Light and dark themes, flat and square.
@@ -97,8 +97,8 @@ client's QR image. Pi Pilot never changes a server's firewall to open SSH itself
 
 | Group | Screens |
 |---|---|
-| Monitor | Processes (sortable, grouped, end/priority, details panel), Performance (CPU, memory, disk, network, temperature) |
-| Containers | Containers with start, stop, restart, pause, logs, live stats, image pull with progress, shell |
+| Monitor | Processes (sortable, grouped, end/priority, details panel), Performance (CPU time split, caches and flaws; memory detail; disk IOPS and file system; network packets, link and Docker networks; temperature) |
+| Containers | Containers with start, stop, restart, pause, logs, live stats, image update badges, image pull with progress, shell |
 | Network | Network And Routing (interfaces, routes, Docker networks map, speed test), Firewall |
 | Manage | Health Check, Updates And Software, Services, Startup, Scheduled Tasks (cron and timers, in plain words), Storage (drives, usage, drive speed test), Backup And Restore, Users And Logins, Logs |
 | System | Hardware, Overclock (Raspberry Pi only, with a trial boot that rolls back), System And Power |
@@ -108,10 +108,12 @@ or a failed service. Everything that changes a server asks for confirmation firs
 
 ## Security
 
-- Everyone signs in with a password **and** an authenticator code. Repeated wrong tries lock the address for a while.
+- Admins sign in with a password **and** an authenticator code; an account made admin without one is signed out until
+  it sets one up. Read Only users may skip the code. Repeated wrong tries lock the address for a while.
 - **Read Only** users see every screen but can't change anything, open a terminal or see settings; the server
   enforces this, not just the page.
-- No server passwords are stored. Secrets in command lines (tokens, passwords) are masked before they reach the page.
+- No server passwords are stored. Secrets in command lines (tokens, passwords) are masked before they reach the page;
+  Read Only users see container environment variable names only.
 - Pi Pilot protects the SSH service and its own container from being stopped from its own pages.
 - Keep the page on your home network, or behind a tunnel with its own sign-in. Run it as `-Lan` only on networks you
   trust.

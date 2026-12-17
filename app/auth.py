@@ -2,9 +2,12 @@
 
 * Users are Admin or Read Only. Read Only can look at everything but can't
   change anything, open a terminal or download backups; the server enforces it.
-* Two-step sign-in (TOTP, RFC 6238) is required for every user. A new user
+* Two-step sign-in (TOTP, RFC 6238) is required for every admin. Read Only
+  users may skip it, and turn it on or off later in My Account. A new user
   gets a one-time password (24 h), picks their own password, then sets up an
-  authenticator app and gets 10 one-time recovery codes.
+  authenticator app (or, Read Only, skips it) and gets 10 one-time recovery codes.
+* A user who becomes an admin without two-step sign-in is signed out, so the
+  next sign-in sets it up before any admin page opens.
 * Only salted PBKDF2 hashes of passwords and SHA-256 hashes of recovery codes,
   session tokens and trusted-device tokens are stored. TOTP secrets are stored
   as they must be, in an owner-only file.
@@ -299,7 +302,8 @@ class Auth:
         if u.get("must_change"):
             return "change"
         if not u.get("totp"):
-            return "setup"
+            # Read Only users may go without two-step sign-in; admins never
+            return "full" if u["role"] == "ro" and u.get("totp_skip") else "setup"
         if self._trusted(req, name):
             return "full"
         return "code"
@@ -349,6 +353,10 @@ class Auth:
 
     # ---------- middleware ----------
     async def middleware(self, req, needs_auth):
+        # the role checks below compare path prefixes: never let "..", "." or "//" bend a path past them
+        dp = urllib.parse.unquote(req.path)
+        if "/../" in dp + "/" or "/./" in dp + "/" or "//" in dp or "\\" in dp:
+            raise HTTPError(400, "Bad path")
         if req.method not in ("GET", "HEAD") and req.headers.get("x-pipilot") != "1":
             raise HTTPError(403, "Missing request header")
         k, s = self._sess(req)
@@ -359,6 +367,10 @@ class Auth:
             return None
         if s and s["stage"] == "full":
             p = req.path
+            if req.role == "admin" and not self.users[s["user"]].get("totp"):
+                # never an admin page without two-step sign-in, however the account got here
+                self.end_sessions(s["user"])
+                raise HTTPError(401, "Sign in again to set up two-step sign-in")
             if req.role != "admin":
                 if req.method not in ("GET", "HEAD") and not p.startswith(RO_ALLOWED_POST):
                     raise HTTPError(403, "Read-only users can't make changes")
@@ -382,7 +394,8 @@ def _user_view(name, u, me):
     otp = u.get("otp") or {}
     return {"name": name, "role": u["role"], "me": name == me, "totp": bool(u.get("totp")), "recovery_left": len(u.get("recovery") or []),
             "created": u.get("created"), "created_by": u.get("created_by", ""), "last": u.get("last"),
-            "pending": bool(u.get("must_change") or not u.get("totp")),
+            "pending": bool(u.get("must_change") or (not u.get("totp") and not (u["role"] == "ro" and u.get("totp_skip")))),
+            "totp_skip": bool(u["role"] == "ro" and u.get("totp_skip") and not u.get("totp")),
             "otp_exp": otp.get("exp") if otp.get("exp", 0) > time.time() else None}
 
 
@@ -415,6 +428,7 @@ def register(app):
         if s:
             u = auth.users[s["user"]]
             out.update(user=s["user"], role=u["role"], totp=bool(u.get("totp")), recovery_left=len(u.get("recovery") or []),
+                       totp_optional=u["role"] == "ro",
                        fresh=time.time() - s.get("code_t", 0) < STEPUP_SEC)
         return json_response(out)
 
@@ -454,7 +468,8 @@ def register(app):
     async def totp_new(req):
         """Start setting up an authenticator: during first sign-in, or (with a fresh code) to move to a new phone."""
         k, s = need(req, "setup", "full")
-        if s["stage"] == "full" and time.time() - s.get("code_t", 0) > STEPUP_SEC:
+        has = bool(auth.users[s["user"]].get("totp"))
+        if s["stage"] == "full" and has and time.time() - s.get("code_t", 0) > STEPUP_SEC:
             return json_response({"error": "Enter a code from your current authenticator app first", "need_code": True}, 401)
         secret = base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
         s["pending_totp"] = secret
@@ -478,6 +493,7 @@ def register(app):
         u = auth.users[s["user"]]
         first = not u.get("totp")
         u["totp"], u["totp_last"] = secret, c
+        u.pop("totp_skip", None)
         s.pop("pending_totp", None)
         codes = None
         if first or not u.get("recovery"):
@@ -486,6 +502,36 @@ def register(app):
         auth._save_users()
         tok = auth._promote(k, s, "full", code_t=time.time())
         return reply({"ok": True, "recovery": codes}, tok, extra=auth._trust_cookie(s["user"]) if first else None)
+
+    @app.route("POST", "/api/auth/totp/skip", auth=False)
+    async def totp_skip(req):
+        """Read Only users may sign in without two-step sign-in. Admins can't skip it."""
+        k, s = need(req, "setup")
+        u = auth.users[s["user"]]
+        if u["role"] != "ro":
+            raise HTTPError(403, "Admins must set up two-step sign-in")
+        u["totp_skip"] = True
+        auth._save_users()
+        log.info("%s (read only) chose to sign in without two-step sign-in", s["user"])
+        tok = auth._promote(k, s, "full")
+        return reply({"ok": True}, tok)
+
+    @app.route("POST", "/api/auth/totp/off")
+    async def totp_off(req):
+        """A Read Only user turns their own two-step sign-in off (with a fresh code)."""
+        u = auth.users[req.user]
+        if u["role"] != "ro":
+            raise HTTPError(403, "Admins can't turn two-step sign-in off")
+        if not u.get("totp"):
+            return json_response({"ok": True})
+        if time.time() - req.session.get("code_t", 0) > STEPUP_SEC:
+            return json_response({"error": "Enter a code from your authenticator app to do this", "need_code": True}, 401)
+        u["totp"], u["recovery"], u["totp_last"], u["totp_skip"] = None, [], -1, True
+        auth._save_users()
+        auth.trusted = {k2: v for k2, v in auth.trusted.items() if v.get("user") != req.user}
+        _write(TRUST_FILE, auth.trusted)
+        log.info("%s (read only) turned two-step sign-in off", req.user)
+        return json_response({"ok": True})
 
     @app.route("POST", "/api/auth/code", auth=False)
     async def code(req):
@@ -605,6 +651,10 @@ def register(app):
         if role == "ro" and u["role"] == "admin" and not _admins_with_2fa(exclude=name):
             raise HTTPError(409, "Keep at least one admin with two-step sign-in")
         u["role"] = role
+        if role == "admin":
+            u.pop("totp_skip", None)
+            if not u.get("totp"):
+                auth.end_sessions(name)   # their next sign-in sets up two-step before any admin page opens
         auth._save_users()
         return json_response({"ok": True})
 

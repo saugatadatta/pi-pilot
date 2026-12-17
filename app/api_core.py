@@ -118,7 +118,98 @@ def guard_pid(pid):
     return p
 
 
+# ---------------- hardware details for the Performance panels ----------------
+PERF_SH = r"""
+echo '#LSCPU'; lscpu -J 2>/dev/null
+echo '#VULN'; grep -H . /sys/devices/system/cpu/vulnerabilities/* 2>/dev/null
+echo '#DMI'; dmidecode -t 17 2>/dev/null | grep -E '^\s+(Size|Type|Speed|Configured Memory Speed|Form Factor|Manufacturer):' | head -40
+echo '#ROOT'; findmnt -n -o SOURCE,FSTYPE,OPTIONS / 2>/dev/null; df -B1 --output=size,used,avail / 2>/dev/null | tail -1
+D=$(basename "$(readlink -f /sys/dev/block/$(mountpoint -d /))" 2>/dev/null); P=$D
+[ -e "/sys/class/block/$D/partition" ] && P=$(basename "$(readlink -f /sys/class/block/$D/..)")
+echo "disk=$P"; echo "sched=$(cat /sys/block/$P/queue/scheduler 2>/dev/null)"; echo "rota=$(cat /sys/block/$P/queue/rotational 2>/dev/null)"
+echo "discard=$(cat /sys/block/$P/queue/discard_max_bytes 2>/dev/null)"; echo "lbs=$(cat /sys/block/$P/queue/logical_block_size 2>/dev/null)"
+echo '#NET'; I=$(ip -o route show default 2>/dev/null | awk '{print $5; exit}'); echo "iface=$I"
+for k in address mtu speed duplex operstate; do echo "$k=$(cat /sys/class/net/$I/$k 2>/dev/null)"; done
+echo "driver=$(basename "$(readlink -f /sys/class/net/$I/device/driver)" 2>/dev/null)"
+echo "ip6=$(ip -o -6 addr show dev $I scope global 2>/dev/null | awk '{print $4}' | tr '\n' ' ')"
+echo "dns=$( (resolvectl dns $I 2>/dev/null | sed 's/^[^:]*: *//'; grep -E '^nameserver' /etc/resolv.conf | awk '{print $2}') | tr ' ' '\n' | grep -v '^$' | sort -u | tr '\n' ' ')"
+"""
+
+
+def _kv(text):
+    return dict(ln.split("=", 1) for ln in text.splitlines() if "=" in ln)
+
+
+async def perf_info():
+    import json as _json
+    r = await host.run(PERF_SH, sudo=True, timeout=25)
+    parts, cur = {}, None
+    for ln in r.out.splitlines():
+        if ln.startswith("#") and ln[1:].isupper():
+            cur = ln[1:]; parts[cur] = []
+        elif cur:
+            parts[cur].append(ln)
+    out = {"cpu": {}, "mem": {}, "disk": {}, "net": {}}
+    # CPU: lscpu's own words, the useful ones
+    try:
+        rows = {}
+        def walk(items):
+            for it in items:
+                rows[it.get("field", "").rstrip(":")] = it.get("data")
+                walk(it.get("children") or [])
+        walk(_json.loads("\n".join(parts.get("LSCPU", [])) or "{}").get("lscpu", []))
+    except ValueError:
+        rows = {}
+    flags = set((rows.get("Flags") or "").split())
+    sets = [n for f, n in (("avx512f", "AVX-512"), ("avx2", "AVX2"), ("aes", "AES"), ("sha_ni", "SHA"), ("sha2", "SHA-2"),
+                           ("asimd", "NEON"), ("crc32", "CRC32"), ("atomics", "LSE Atomics")) if f in flags]
+    vuln = [ln.split(":", 1) for ln in parts.get("VULN", []) if ":" in ln]
+    bad = [p.rsplit("/", 1)[-1].replace("_", " ").title() for p, v in vuln if v.strip().lower().startswith("vulnerable")]
+    out["cpu"] = {"vendor": rows.get("Vendor ID"), "model": rows.get("Model name"), "arch": rows.get("Architecture"),
+                  "sockets": rows.get("Socket(s)"), "cores_per": rows.get("Core(s) per socket") or rows.get("Core(s) per cluster"),
+                  "threads_per": rows.get("Thread(s) per core"), "l1d": rows.get("L1d cache"), "l1i": rows.get("L1i cache"),
+                  "l2": rows.get("L2 cache"), "l3": rows.get("L3 cache"), "virt": rows.get("Virtualization"),
+                  "hyper": rows.get("Hypervisor vendor"), "bogomips": rows.get("BogoMIPS"), "minmhz": rows.get("CPU min MHz"),
+                  "sets": sets, "vuln_total": len(vuln), "vuln_bad": bad}
+    # memory modules, where the firmware lists them (not on a Pi; usually not on a VM)
+    mods, m = [], {}
+    for ln in parts.get("DMI", []):
+        k, _, v = ln.strip().partition(": ")
+        if k == "Size" and m:
+            mods.append(m); m = {}
+        m[k] = v
+    if m:
+        mods.append(m)
+    mods = [x for x in mods if x.get("Size") and "No Module" not in x["Size"]]
+    if mods and any(x.get("Type") not in (None, "Unknown", "Other", "RAM") for x in mods):
+        out["mem"]["modules"] = [{"size": x.get("Size"), "type": x.get("Type"), "speed": x.get("Configured Memory Speed") or x.get("Speed"),
+                                  "form": x.get("Form Factor")} for x in mods]
+    # disk: the root filesystem and its drive
+    root = parts.get("ROOT", [])
+    if root:
+        f = root[0].split(None, 2) + ["", "", ""]
+        out["disk"].update({"source": f[0], "fs": f[1], "opts": f[2].split(",")[:8]})
+        if len(root) > 1 and len(root[1].split()) == 3:
+            sz, used, av = map(int, root[1].split())
+            out["disk"].update({"size": sz, "used": used, "avail": av})
+        kv = _kv("\n".join(root[2:]))
+        sch = kv.get("sched", "")
+        out["disk"].update({"dev": kv.get("disk"), "sched": (re.search(r"\[(\w[\w-]*)\]", sch) or [None, sch or None])[1],
+                            "ssd": kv.get("rota") == "0", "trim": kv.get("discard", "0").isdigit() and int(kv.get("discard", "0")) > 0,
+                            "block": kv.get("lbs")})
+    n = _kv("\n".join(parts.get("NET", [])))
+    out["net"] = {"iface": n.get("iface"), "mac": n.get("address"), "mtu": n.get("mtu"),
+                  "speed": int(n["speed"]) if n.get("speed", "").lstrip("-").isdigit() and int(n["speed"]) > 0 else None,
+                  "duplex": n.get("duplex") if n.get("duplex") not in ("", "unknown") else None, "state": n.get("operstate"),
+                  "driver": n.get("driver") or None, "ip6": n.get("ip6", "").split(), "dns": n.get("dns", "").split()}
+    return out
+
+
 def register(app):
+    @app.route("GET", "/api/perfinfo")
+    async def perfinfo(req):
+        return json_response(await perf_info())
+
     @app.route("GET", "/api/info")
     async def info(req):
         d = await device_info(force=req.query.get("fresh") == "1")

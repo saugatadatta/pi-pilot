@@ -79,7 +79,7 @@
   <section class="view fill" id="containers">
     <div class="ct-split">
       <div class="panel">
-        <div class="ph"><h3>Containers</h3><div class="btns"><span class="aside" id="ctAside"></span><button class="btn sm" id="btnPull">Pull Latest Images</button><button class="btn sm" id="btnPrune">Remove Unused Images…</button></div></div>
+        <div class="ph"><h3>Containers</h3><div class="btns"><span class="aside" id="ctAside"></span><button class="btn sm" id="btnUpd" data-tip="Asks each image's registry whether a newer image exists. Downloads nothing.">Check For Updates</button><button class="btn sm" id="btnPull">Pull Latest Images</button><button class="btn sm" id="btnPrune">Remove Unused Images…</button></div></div>
         <div class="pull" id="pull" hidden></div>
         <div class="bulk" id="bulk" hidden><b id="bulkCount">0 Selected</b><button class="btn sm" data-bulk="start">Start</button><button class="btn sm" data-bulk="restart">Restart</button><button class="btn sm danger" data-bulk="stop">Stop</button><button class="btn sm" data-bulk="pause">Pause</button><button class="link" id="bulkClear">Clear Selection</button></div>
         <table id="ctTable"><thead><tr><th style="width:34px"><input type="checkbox" class="ck" id="ckAll" aria-label="Select all"></th><th>Container</th><th>State</th><th>Network And Ports</th><th class="n">CPU</th><th class="n">Memory</th><th class="n">Restarts</th><th class="n">Up</th><th class="acts">Actions</th></tr></thead><tbody id="ctBody"></tbody></table>

@@ -194,7 +194,20 @@ addEventListener("keydown", e => { if (e.key === "Delete" && current === "proces
 VIEWS.processes = { enter: () => renderProcs(), escape: () => $("#detail").classList.remove("on") };
 
 // ===================== performance =====================
-let perfSel = "cpu", cpuMode = "overall", DRIVE = null;
+let perfSel = "cpu", cpuMode = "overall", DRIVE = null, PINFO = null, DNETS = null;
+// Hardware facts (CPU layout, caches, file system, network card) change rarely: read once per visit.
+async function loadPinfo() {
+  if (PINFO) return;
+  try { PINFO = await api("/api/perfinfo"); } catch { PINFO = {}; }
+  if (HAS.docker) { try { DNETS = (await api("/api/docker/networks")).networks || []; } catch { DNETS = []; } }
+  if (current === "performance") renderPerf();
+}
+const mb = kb => fmt.bytes((kb || 0) * 1024);
+const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
+// CPU time split: what the CPU spent its busy time on. Steal only matters on a virtual machine.
+const SPLIT = [["u", "User", "--c-cpu", "Programs"], ["s", "System", "--c-mem", "The kernel working for programs"], ["io", "I/O Wait", "--c-disk", "Idle while waiting for the disk or network"], ["irq", "Interrupts", "--c-read", "Handling hardware interrupts"], ["st", "Steal", "--c-temp", "Time the host gave to other virtual machines"]];
+const splitShown = s => SPLIT.filter(([k]) => k !== "st" || INFO.virt || (s.cpus?.st || 0) > 0);
+const linkSpeed = v => v >= 1000 ? `${+(v / 1000).toFixed(1)} Gbit/s` : `${v} Mbit/s`;
 const memUsed = s => s.mem?.total ? (s.mem.total - s.mem.avail) / 1024 : 0;
 const thrText = t => { const v = parseInt(t || "0", 16); if (!v) return ["None Since Boot", "ok"]; if (v & 0x7) return [(v & 1 ? "Under-Voltage Now" : v & 4 ? "Throttled Now" : "Speed Capped Now"), "bad"]; return [(v & 0x10000 ? "Under-Voltage Since Boot" : "Throttled Since Boot"), "warn"]; };
 // Readings a server may not have: virtual machines have no temperature sensor or CPU speed control.
@@ -220,8 +233,65 @@ function renderPerfList() {
 $("#perfList").addEventListener("click", e => { const b = e.target.closest(".pitem"); if (b) { perfSel = b.dataset.p; renderPerf(); } });
 const stat = (label, val, unit = "", id = "") => `<div><span>${label}</span><b>${id ? `<span id="${id}">${val}</span>` : val}${unit ? `<small>${unit}</small>` : ""}</b></div>`;
 const foot = `<div class="gfoot"><span>60 Seconds</span><span>Now</span></div>`;
+function cpuHw() {
+  const c = PINFO?.cpu; if (!c) return "";
+  const lay = [c.sockets && /^\d+$/.test(c.sockets) && +c.sockets > 1 ? `${c.sockets} Sockets` : "", c.cores_per ? `${c.cores_per} Cores` : "", c.threads_per ? `${c.threads_per} Thread${c.threads_per === "1" ? "" : "s"} Each` : ""].filter(Boolean).join(" · ");
+  const cache = [c.l1d || c.l1i ? `L1 ${[c.l1d, c.l1i].filter(Boolean).map(x => x.split(" (")[0]).join(" + ")}` : "", c.l2 ? `L2 ${c.l2.split(" (")[0]}` : "", c.l3 ? `L3 ${c.l3.split(" (")[0]}` : ""].filter(Boolean).join(" · ");
+  const bad = c.vuln_bad || [];
+  return ledger([
+    c.vendor || c.arch ? ["Architecture", esc([c.arch, c.vendor && c.vendor !== c.model ? c.vendor : ""].filter(Boolean).join(" · "))] : null,
+    lay ? ["Layout", esc(lay)] : null,
+    cache ? ["Cache", esc(cache), "", "L1 is per core (data + instructions); L2 and L3 are shared caches."] : null,
+    c.minmhz ? ["Lowest Speed", `${(+c.minmhz / 1000).toFixed(2)} GHz`] : null,
+    c.hyper && !INFO.virt ? ["Hypervisor", esc(c.hyper)] : null,
+    c.sets?.length ? ["Instruction Sets", esc(c.sets.join(", ")), "", "Speed-ups this CPU offers, such as for encryption (AES) and vector maths."] : null,
+    c.vuln_total ? (bad.length ? ["CPU Flaws", esc(`${bad.length} Not Fully Mitigated: ${bad.join(", ")}`), "warn", "Known CPU design flaws the kernel reports as not fully protected. Usually low risk at home; kernel updates may add protection."] : ["CPU Flaws", `All ${c.vuln_total} Known Flaws Mitigated Or Not Affected`, "ok"]) : null,
+  ]);
+}
+function memHw(m) {
+  return ledger([
+    m.commit != null && m.climit ? ["Promised To Programs", `${mb(m.commit)} of ${mb(m.climit)} Limit`, m.commit > m.climit ? "warn" : "", "Memory programs have reserved. Above the limit, the kernel may have to stop programs if they all use it."] : null,
+    m.majf != null ? ["Page Faults From Disk", `<span id="sMajf">${fmt.num(m.majf)}</span><span class="unit">/s</span>`, "", "Memory a program needed that had to be read back from disk. Often high means memory is short."] : null,
+    m.swin != null ? ["Swap Activity", `<span id="sSwio">In ${fmt.rate(m.swin)} · Out ${fmt.rate(m.swout)}</span>`, "", "Memory moved to and from swap. Steady traffic here means the server is short of memory."] : null,
+    ...(PINFO?.mem?.modules || []).map((x, i) => [`Module ${i + 1}`, esc(x)]),
+  ]);
+}
+function diskHw(s) {
+  const d = PINFO?.disk; if (!d) return "";
+  return ledger([
+    d.fs ? ["File System", esc(`${d.fs} on ${d.source || "/"}, mounted at /`)] : null,
+    d.size ? ["Space", `${fmt.bytes(d.used)} Used · ${fmt.bytes(d.avail)} Free (${pct(d.used, d.size)}%)`, pct(d.used, d.size) >= 90 ? "bad" : pct(d.used, d.size) >= 80 ? "warn" : ""] : null,
+    d.opts?.length ? ["Mount Options", esc(d.opts.join(", ")), "", "noatime and relatime cut down writes; discard trims free space as files are deleted."] : null,
+    d.sched ? ["I/O Scheduler", esc(d.sched), "", "How the kernel orders disk requests. none suits fast or virtual disks."] : null,
+    ["TRIM", d.trim ? "Supported" : "Not Supported", "", "TRIM tells an SSD which blocks are free, which keeps it fast."],
+    s.disk?.ri != null ? ["Operations", `<span id="sRw">Reads ${fmt.num(s.disk.ri)} · Writes ${fmt.num(s.disk.wi)}</span><span class="unit">/s</span>`] : null,
+    s.disk?.rt != null ? ["Since Start", `<span id="sDtot">Read ${fmt.bytes(s.disk.rt)} · Written ${fmt.bytes(s.disk.wt)}</span>`] : null,
+  ]);
+}
+function netHw(s) {
+  const n = PINFO?.net || {};
+  return ledger([
+    n.mac ? ["Hardware Address", esc(n.mac)] : null,
+    n.speed > 0 ? ["Link Speed", `${linkSpeed(n.speed)}${n.duplex ? ` · ${esc(n.duplex[0].toUpperCase() + n.duplex.slice(1))} Duplex` : ""}`] : null,
+    n.mtu ? ["MTU", esc(n.mtu), "", "Largest packet the card sends. 1500 is standard."] : null,
+    n.driver ? ["Driver", esc(n.driver)] : null,
+    n.ip6?.length ? ["IPv6 Address", esc(n.ip6.map(x => x.split("/")[0]).join(", "))] : null,
+    n.dns?.length ? ["DNS Servers", esc(n.dns.join(", "))] : null,
+    s.net?.rxt != null ? ["Since Start", `<span id="sNtot">Received ${fmt.bytes(s.net.rxt)} · Sent ${fmt.bytes(s.net.txt)}</span>`] : null,
+  ]);
+}
+// Docker networks: a bridge's counters seen from the server, so its "received" is what containers sent.
+function dockerNets(s) {
+  if (!HAS.docker || !DNETS?.length) return "";
+  const live = br => { const b = s.brs?.[br]; return b ? [fmt.rate(b[0]), fmt.rate(b[1])] : ["–", "–"]; };
+  return `<div class="gcap"><span>Docker Networks</span></div><div class="dnets"><table><thead><tr><th>Network</th><th>Driver</th><th>Address Range</th><th>Containers</th><th class="n" data-tip="What the containers on this network sent, per second">Sent</th><th class="n" data-tip="What the containers on this network received, per second">Received</th></tr></thead><tbody>${DNETS.filter(n => n.containers?.length || !["host", "none"].includes(n.name)).map(n => {
+    const [tx, rx] = live(n.bridge), cs = (n.containers || []).map(c => c.name + (c.ip ? " " + c.ip : ""));
+    return `<tr><td><b>${esc(n.name)}</b>${n.internal ? ` <span class="st warn">Internal</span>` : ""}</td><td>${esc(n.driver || "")}</td><td class="mono">${esc(n.subnet || "–")}</td><td class="dncs" ${cs.length ? `data-tip="${esc(cs.join(", "))}"` : ""}>${cs.length ? esc((n.containers || []).map(c => c.name).join(", ")) : `<span class="muted">None</span>`}</td><td class="n" id="dnt-${esc(n.bridge || n.name)}">${tx}</td><td class="n" id="dnr-${esc(n.bridge || n.name)}">${rx}</td></tr>`;
+  }).join("")}</tbody></table></div>`;
+}
 function renderPerf() {
   renderPerfList();
+  loadPinfo();
   const s = LIVE.last, b = $("#perfBody");
   if (!s) { b.innerHTML = ""; return; }
   if (!shownDefs(s).some(d => d.id === perfSel)) { perfSel = "cpu"; renderPerfList(); }
@@ -230,34 +300,36 @@ function renderPerf() {
     b.innerHTML = `<div class="phead"><h2>CPU</h2><div class="model">${esc(INFO.cpu || INFO.model || "")} · ${s.ncpu || "–"} Cores</div></div>
       <div class="gcap"><span>% Utilization</span><div class="tabs"><button class="${cpuMode === "overall" ? "on" : ""}" data-cm="overall">Overall</button><button class="${cpuMode === "cores" ? "on" : ""}" data-cm="cores">Each Core</button></div></div>
       ${cpuMode === "overall" ? `<svg class="g big" id="gMain"></svg>${foot}` : `<div class="cores">${(s.cores || []).map((_, i) => `<div><svg class="g core" id="gCore${i}"></svg><div class="gfoot"><span>Core ${i}</span><span id="coreV${i}"></span></div></div>`).join("")}</div>`}
+      ${s.cpus ? `<div class="compo" style="margin-top:18px"><div class="gcap" style="margin-top:0"><span>Where The Time Goes</span><span>% Of All Cores</span></div><div class="bar">${splitShown(s).map(([k, , c]) => `<i id="cb-${k}" style="width:${s.cpus[k] || 0}%;background:var(${c})"></i>`).join("")}</div>
+        <div class="legend">${splitShown(s).map(([k, l, c, t]) => `<span data-tip="${t}"><i style="background:var(${c})"></i>${l}<b id="cs-${k}">${(s.cpus[k] || 0).toFixed(1)}%</b></span>`).join("")}</div></div>` : ""}
       <div class="pstats"><div class="bigstats">${stat("Utilization", (s.cpu ?? 0).toFixed(0), "%", "sCpu")}${s.mhz ? stat("Speed", (s.mhz / 1000).toFixed(2), "GHz", "sClk") : ""}${hasTemp(s) ? stat("Temperature", s.temp.toFixed(1), "°C", "sTemp") : ""}
         ${stat("Processes", s.nproc ?? "–", "", "sNp")}${stat("Threads", s.nthr ?? "–", "", "sNt")}${stat("Uptime", fmt.dur(s.up), "", "sUp")}${stat("Switches", fmt.num(s.ctx), "/s", "sCtx")}${stat("Interrupts", fmt.num(s.intr), "/s", "sIntr")}${stat("Load, 1 Min", (s.load?.[0] ?? 0).toFixed(2), "", "sLoad")}</div>
       <dl class="ledger">${s.maxmhz ? `<div><dt>Max Speed</dt><dd>${(s.maxmhz / 1000).toFixed(2)}<span class="unit">GHz</span></dd></div>` : ""}${INFO.virt ? `<div><dt>Runs On</dt><dd class="text">${esc(vmName())}</dd></div>` : ""}<div><dt>Cores</dt><dd>${s.ncpu || "–"}</dd></div>
         <div><dt data-tip="Average number of processes wanting the CPU over 1, 5 and 15 minutes. Below the core count means the CPU keeps up.">Load Average</dt><dd id="sLoads">${(s.load || []).map(x => x.toFixed(2)).join(" · ")}</dd></div>
         ${s.gov ? `<div><dt data-tip="How the CPU speed is chosen. ondemand raises it under load and drops it when idle.">Governor</dt><dd class="text">${esc(s.gov)}</dd></div>` : ""}${INFO.pi ? `<div><dt>Core Voltage</dt><dd>${s.volt ? s.volt.toFixed(3) : "–"}<span class="unit">V</span></dd></div>
-        <div><dt>Throttling</dt><dd class="text st ${thrCls}">${thr}</dd></div><div><dt>Under-Voltage</dt><dd class="text st ${v & 0x10001 ? "bad" : "ok"}">${v & 1 ? "Now" : v & 0x10000 ? "Since Boot" : "Never Since Boot"}</dd></div>` : ""}</dl></div>`;
+        <div><dt>Throttling</dt><dd class="text st ${thrCls}">${thr}</dd></div><div><dt>Under-Voltage</dt><dd class="text st ${v & 0x10001 ? "bad" : "ok"}">${v & 1 ? "Now" : v & 0x10000 ? "Since Boot" : "Never Since Boot"}</dd></div>` : ""}${cpuHw()}</dl></div>`;
     $$("[data-cm]", b).forEach(x => x.onclick = () => { cpuMode = x.dataset.cm; renderPerf(); });
   } else if (perfSel === "mem") {
     const used = memUsed(s), tot = m.total / 1024, cached = m.cached / 1024, free = m.free / 1024;
     b.innerHTML = `<div class="phead"><h2>Memory</h2><div class="model">${(tot / 1024).toFixed(1)} GB usable</div></div><div class="gcap"><span>Memory In Use</span><span>${(tot / 1024).toFixed(1)} GB</span></div><svg class="g big" id="gMain"></svg>${foot}
       <div class="compo" style="margin-top:18px"><div class="gcap" style="margin-top:0"><span>Composition</span></div><div class="bar"><i style="width:${used / tot * 100}%;background:linear-gradient(90deg, ${css("--c-mem")}, ${css("--c-cpu")})"></i><i style="width:${cached / tot * 100}%;background:color-mix(in srgb, ${css("--c-mem")} 30%, transparent)"></i></div>
         <div class="legend"><span><i style="background:${css("--c-mem")}"></i>In Use<b>${fmt.bytes(used * 1048576)}</b></span><span><i style="background:color-mix(in srgb, ${css("--c-mem")} 30%, transparent)"></i>Cached<b>${fmt.bytes(cached * 1048576)}</b></span><span><i style="background:var(--sunken)"></i>Free<b>${fmt.bytes(free * 1048576)}</b></span></div></div>
-      <div class="pstats"><div class="bigstats">${stat("In Use", used.toFixed(0), "MB", "sMem")}${stat("Available", (m.avail / 1048576).toFixed(1), "GB", "sAvail")}${stat("Cached", (cached / 1024).toFixed(1), "GB")}${stat("Swap Used", ((m.swap_u || 0) / 1024).toFixed(0), "MB", "sSwap")}${stat("Shared", ((m.shared || 0) / 1024).toFixed(1), "MB")}${stat("Page Faults", fmt.num(m.pgf), "/s", "sPgf")}</div>
-      <dl class="ledger"><div><dt>Swap Size</dt><dd>${fmt.bytes((m.swap_t || 0) * 1024)}</dd></div><div><dt>Biggest User</dt><dd class="text">${(() => { const p = [...PR.list].sort((a, c) => c.mem - a.mem)[0]; return p ? `${esc(p.group || p.name)}, ${fmtMem(p.mem)}` : "–"; })()}</dd></div>
+      <div class="pstats"><div class="bigstats">${stat("In Use", used.toFixed(0), "MB", "sMem")}${stat("Available", (m.avail / 1048576).toFixed(1), "GB", "sAvail")}${stat("Cached", (cached / 1024).toFixed(1), "GB")}${m.buf != null ? stat("Buffers", (m.buf / 1024).toFixed(0), "MB", "sBuf") : ""}${m.slab != null ? stat("Kernel", (m.slab / 1024).toFixed(0), "MB", "sSlab") : ""}${stat("Swap Used", ((m.swap_u || 0) / 1024).toFixed(0), "MB", "sSwap")}${stat("Shared", ((m.shared || 0) / 1024).toFixed(1), "MB")}${m.dirty != null ? stat("Waiting To Write", (m.dirty / 1024).toFixed(1), "MB", "sDirty") : ""}${stat("Page Faults", fmt.num(m.pgf), "/s", "sPgf")}</div>
+      <dl class="ledger">${memHw(m)}<div><dt>Swap Size</dt><dd>${fmt.bytes((m.swap_t || 0) * 1024)}</dd></div><div><dt>Biggest User</dt><dd class="text">${(() => { const p = [...PR.list].sort((a, c) => c.mem - a.mem)[0]; return p ? `${esc(p.group || p.name)}, ${fmtMem(p.mem)}` : "–"; })()}</dd></div>
         <div><dt>Out-Of-Memory Kills</dt><dd class="text st ${m.oom ? "bad" : "ok"}">${m.oom ? m.oom + " Since Boot" : "None"}</dd></div></dl></div>`;
   } else if (perfSel === "disk") {
     b.innerHTML = `<div class="phead"><h2>Disk (${esc(s.disk_dev || "")})</h2><div class="model">${esc(INFO.disk || "")}</div></div><div class="gcap"><span>Active Time</span><span>100%</span></div><svg class="g mid" id="gMain"></svg>${foot}
       <div class="gcap"><span>Transfer Rate<span class="key"><i style="background:${css("--c-read")}"></i>Read</span><span class="key"><i style="background:${css("--c-disk")}"></i>Write</span></span><span id="xferMax"></span></div><svg class="g mid" id="gXfer"></svg>${foot}
-      <div class="pstats"><div class="bigstats">${stat("Active Time", (s.disk?.busy ?? 0).toFixed(0), "%", "sAct")}${stat("Average Response", (s.disk?.resp ?? 0).toFixed(1), "ms", "sResp")}${stat("Queue", s.disk?.q ?? 0, "", "sQ")}${stat("Read", fmt.rate(s.disk?.r), "", "sRd")}${stat("Write", fmt.rate(s.disk?.w), "", "sWr")}</div>
-      <dl class="ledger" id="driveLedger"></dl></div>`;
+      <div class="pstats"><div class="bigstats">${stat("Active Time", (s.disk?.busy ?? 0).toFixed(0), "%", "sAct")}${stat("Average Response", (s.disk?.resp ?? 0).toFixed(1), "ms", "sResp")}${stat("Queue", s.disk?.q ?? 0, "", "sQ")}${stat("Read", fmt.rate(s.disk?.r), "", "sRd")}${stat("Write", fmt.rate(s.disk?.w), "", "sWr")}${s.disk?.ri != null ? stat("Operations", fmt.num(s.disk.ri + s.disk.wi), "/s", "sOps") : ""}</div>
+      <div class="ledgers"><dl class="ledger" id="driveLedger"></dl><dl class="ledger">${diskHw(s)}</dl></div></div>`;
     renderDriveLedger();
   } else if (perfSel === "net") {
     const w = s.wifi || {};
     b.innerHTML = `<div class="phead"><h2>${s.wifi ? "Wi-Fi" : "Ethernet"}</h2><div class="model">${esc(s.iface || "")}${w.freq ? ` · ${w.freq < 3000 ? "2.4" : "5"} GHz` : ""}</div></div>
       <div class="gcap"><span>Throughput<span class="key"><i style="background:${css("--c-net")}"></i>Receive</span><span class="key"><i style="background:${css("--c-read")}"></i>Send</span></span><span id="netMax"></span></div><svg class="g big" id="gMain"></svg>${foot}
-      <div class="pstats"><div class="bigstats">${stat("Send", ((s.net?.tx || 0) * 8 / 1e6).toFixed(2), "Mbit/s", "sNs")}${stat("Receive", ((s.net?.rx || 0) * 8 / 1e6).toFixed(2), "Mbit/s", "sNr")}${w.signal != null ? stat("Signal", w.signal, "dBm", "sSig") : ""}${w.rxrate ? stat("Link Rate", w.rxrate.toFixed(0), "Mbit/s", "sLink") : ""}${stat("Dropped", fmt.num(s.net?.drop), "Total", "sDrop")}</div>
+      <div class="pstats"><div class="bigstats">${stat("Send", ((s.net?.tx || 0) * 8 / 1e6).toFixed(2), "Mbit/s", "sNs")}${stat("Receive", ((s.net?.rx || 0) * 8 / 1e6).toFixed(2), "Mbit/s", "sNr")}${w.signal != null ? stat("Signal", w.signal, "dBm", "sSig") : ""}${w.rxrate ? stat("Link Rate", w.rxrate.toFixed(0), "Mbit/s", "sLink") : ""}${s.net?.rxp != null ? stat("Packets In", fmt.num(s.net.rxp), "/s", "sPi") + stat("Packets Out", fmt.num(s.net.txp), "/s", "sPo") : ""}${stat("Dropped", fmt.num(s.net?.drop), "Total", "sDrop")}${s.net?.err != null ? stat("Errors", fmt.num(s.net.err), "Total", "sErr") : ""}</div>
       <dl class="ledger">${w.ssid ? `<div><dt>Network</dt><dd class="text">${esc(w.ssid)}</dd></div>` : ""}<div><dt>IPv4 Address</dt><dd class="text">${esc((INFO.ip || "").split("/")[0])}</dd></div><div><dt>Gateway</dt><dd class="text">${esc(INFO.gateway || "–")}</dd></div>
-        ${s.wifi ? `<div><dt data-tip="Power save makes Wi-Fi sleep between packets, which adds delay.">Power Save</dt><dd class="text">${w.powersave ? "On" : "Off"}</dd></div><div><dt>Retries</dt><dd>${fmt.num(w.retries)}</dd></div>` : ""}</dl></div>`;
+        ${s.wifi ? `<div><dt data-tip="Power save makes Wi-Fi sleep between packets, which adds delay.">Power Save</dt><dd class="text">${w.powersave ? "On" : "Off"}</dd></div><div><dt>Retries</dt><dd>${fmt.num(w.retries)}</dd></div>` : ""}${netHw(s)}</dl></div>${dockerNets(s)}`;
   } else {
     b.innerHTML = `<div class="phead"><h2>Temperature</h2><div class="model">${INFO.pi ? "SoC Sensor" : "CPU Sensor"}${INFO.cooling ? " · " + esc(INFO.cooling) : ""}</div></div><div class="gcap"><span>°C</span><span>90 °C</span></div><svg class="g big" id="gMain"></svg><div class="gfoot"><span>60 Seconds</span><span>30 °C</span></div>
       <div class="pstats"><div class="bigstats">${stat("Now", (s.temp ?? 0).toFixed(1), "°C", "sT")}${stat("Peak Today", LIVE.peak?.temp?.toFixed(1) ?? "–", "°C", "sPeak")}${stat("Headroom", (80 - (s.temp ?? 0)).toFixed(1), "°C", "sHd")}</div>
@@ -297,11 +369,17 @@ function updatePerfNumbers(s) {
   set("#sMem", memUsed(s).toFixed(0)); set("#sAvail", (m.avail / 1048576).toFixed(1)); set("#sSwap", ((m.swap_u || 0) / 1024).toFixed(0)); set("#sPgf", fmt.num(m.pgf));
   set("#sAct", (s.disk?.busy ?? 0).toFixed(0)); set("#sResp", (s.disk?.resp ?? 0).toFixed(1)); set("#sQ", s.disk?.q ?? 0); set("#sRd", fmt.rate(s.disk?.r)); set("#sWr", fmt.rate(s.disk?.w));
   set("#sNs", ((s.net?.tx || 0) * 8 / 1e6).toFixed(2)); set("#sNr", ((s.net?.rx || 0) * 8 / 1e6).toFixed(2)); set("#sSig", s.wifi?.signal); set("#sLink", s.wifi?.rxrate?.toFixed(0)); set("#sDrop", fmt.num(s.net?.drop));
+  if (s.cpus) SPLIT.forEach(([k]) => { const v = s.cpus[k] || 0, bar = $("#cb-" + k); if (bar) bar.style.width = v + "%"; set("#cs-" + k, v.toFixed(1) + "%"); });
+  set("#sBuf", ((m.buf || 0) / 1024).toFixed(0)); set("#sSlab", ((m.slab || 0) / 1024).toFixed(0)); set("#sDirty", ((m.dirty || 0) / 1024).toFixed(1)); set("#sMajf", fmt.num(m.majf));
+  if (m.swin != null) set("#sSwio", `In ${fmt.rate(m.swin)} · Out ${fmt.rate(m.swout)}`);
+  if (s.disk?.ri != null) { set("#sOps", fmt.num(s.disk.ri + s.disk.wi)); set("#sRw", `Reads ${fmt.num(s.disk.ri)} · Writes ${fmt.num(s.disk.wi)}`); } if (s.disk?.rt != null) set("#sDtot", `Read ${fmt.bytes(s.disk.rt)} · Written ${fmt.bytes(s.disk.wt)}`);
+  set("#sPi", fmt.num(s.net?.rxp)); set("#sPo", fmt.num(s.net?.txp)); set("#sErr", fmt.num(s.net?.err)); if (s.net?.rxt != null) set("#sNtot", `Received ${fmt.bytes(s.net.rxt)} · Sent ${fmt.bytes(s.net.txt)}`);
+  Object.entries(s.brs || {}).forEach(([br, b]) => { set("#dnt-" + CSS.escape(br), fmt.rate(b[0])); set("#dnr-" + CSS.escape(br), fmt.rate(b[1])); });
   if (hasTemp(s)) { set("#sT", s.temp.toFixed(1)); set("#sHd", (80 - s.temp).toFixed(1)); } set("#sPeak", LIVE.peak?.temp?.toFixed(1) ?? "–"); set("#sThr", thrText(s.thr)[0]);
 }
 onLive((s, hello) => { if (current !== "performance") return; if (hello || !$("#gMain") && !$("#gCore0")) renderPerf(); else { renderPerfList(); drawPerf(); updatePerfNumbers(s); } });
 addEventListener("resize", () => { if (current === "performance") { renderPerfList(); drawPerf(); } });
-VIEWS.performance = { enter: () => { DRIVE = null; renderPerf(); }, theme: () => renderPerf() };
+VIEWS.performance = { enter: () => { DRIVE = null; PINFO = null; DNETS = null; renderPerf(); }, theme: () => renderPerf() };
 
 // ===================== containers =====================
 const CT = { list: [], sel: new Set(), focus: null, tab: "logs", follow: true, es: null, filter: "", timer: null, pull: null, inspect: {} };
@@ -314,7 +392,26 @@ async function loadCts() {
   $("#ctAside").textContent = `${run} of ${CT.list.length} Running · Docker ${d.version || ""}`;
   setBadge("containers", CT.list.length);
   renderCts();
+  if (!CT.upd && !CT.updBusy) loadImgUpd(false);
 }
+// Image updates: does each image's registry have a newer one? Checked from the server, cached 6 hours.
+async function loadImgUpd(fresh) {
+  CT.updBusy = true; const b = $("#btnUpd"); if (b) { b.disabled = true; b.textContent = "Checking…"; }
+  try { const d = await api("/api/images/updates" + (fresh ? "?fresh=1" : "")); CT.upd = d.images || {}; CT.updAt = d.checked; }
+  catch (e) { if (fresh) toast(e.message, "bad"); }
+  CT.updBusy = false; if (b) { b.disabled = false; b.textContent = "Check For Updates"; }
+  if (current === "containers") renderCts();
+  if (fresh && CT.upd) { const n = CT.list.filter(c => ["update", "recreate"].includes(updState(c)?.[0])).length; toast(n ? `${n} container${n > 1 ? "s have" : " has"} an image update` : "All images are up to date", n ? "warn" : "ok"); }
+}
+function updState(c) {
+  const u = CT.upd?.[c.image]; if (!u) return null;
+  if (u.state === "current" && u.id && c.image_id && u.id !== c.image_id) return ["recreate", "Recreate To Update", "warn", "The newer image is already downloaded. Recreate the container to start using it."];
+  if (u.state === "current") return ["current", "Up To Date", "ok", u.why];
+  if (u.state === "update") return ["update", "Update Available", "warn", "The registry has a newer image for this tag. Pull Latest Images, then recreate the container."];
+  if (u.state === "unknown") return ["unknown", "Can't Check", "off", u.why];
+  return null;
+}
+const updBadge = c => { const u = updState(c); return u ? `<span class="ibadge ${u[2]}" data-tip="${esc(u[3])}">${u[1]}</span>` : ""; };
 function ctLive(c) {
   const cg = "c:" + c.id, ps = PR.list.filter(p => p.cg === cg);
   return { cpu: sumk(ps, "cpu"), mem: sumk(ps, "mem"), net: netOf(cg) };
@@ -328,7 +425,7 @@ function renderCts() {
     const tone = run ? (c.health === "unhealthy" ? "is-warn" : "") : paused ? "is-paused" : "is-stopped";
     return `<tr class="ct-row ${tone} ${c.name === CT.focus ? "sel" : ""}" data-ct="${esc(c.name)}">
       <td><input type="checkbox" class="ck" data-ck="${esc(c.name)}" ${CT.sel.has(c.name) ? "checked" : ""} aria-label="Select ${esc(c.name)}"></td>
-      <td><span class="name">${esc(c.name)}</span>${self ? `<span class="lock" data-tip="This app. It can be restarted, not stopped.">${ico("lock")}</span>` : ""}<span class="sub">${esc(c.image)}</span></td>
+      <td><span class="name">${esc(c.name)}</span>${self ? `<span class="lock" data-tip="This app. It can be restarted, not stopped.">${ico("lock")}</span>` : ""}${updBadge(c)}<span class="sub">${esc(c.image)}</span></td>
       <td>${run ? stOk("Running") : paused ? stWarn("Paused") : stOff(c.state === "exited" ? `Stopped (Exit ${c.exit})` : fmt.title(c.state))}<span class="sub2">${!run ? "–" : c.health ? (c.health === "healthy" ? "Healthy" : `<span class="warn">${esc(fmt.title(c.health))}</span>`) : '<span data-tip="This image has no health check, so only running or stopped is known.">No Health Check</span>'}</span></td>
       <td><span class="mono" style="font-size:12px">${esc(c.netmode === "host" ? "host" : nets.map(n => n[0]).join(", ") || c.netmode)}</span><span class="sub">${c.netmode === "host" ? "Host Network" : esc(nets.map(n => n[1]).join(", "))}${c.ports?.length ? " · " + c.ports.map(p => ":" + p.host).join(" ") : ""}</span></td>
       <td class="n">${run ? lv.cpu.toFixed(1) + "%" : "–"}</td><td class="n">${run ? fmtMem(lv.mem) : "–"}</td>
@@ -439,7 +536,7 @@ async function startPull(names) {
     followJob(d.job, {
       info(x) { info = x; prog = x.progress || prog; render(); },
       progress(p) { prog = p; render(); },
-      done(x) { info = x; prog = x.progress || prog; CT.pull = null; $("#btnPull").disabled = false; render(); const f = x.result?.fresh || []; toast(x.state !== "ok" ? `Pull ${x.state}` : f.length ? `${f.length} newer image${f.length > 1 ? "s" : ""} downloaded` : "All images are up to date", x.state === "ok" ? "ok" : "bad"); loadUnused(); },
+      done(x) { info = x; prog = x.progress || prog; CT.pull = null; $("#btnPull").disabled = false; render(); const f = x.result?.fresh || []; toast(x.state !== "ok" ? `Pull ${x.state}` : f.length ? `${f.length} newer image${f.length > 1 ? "s" : ""} downloaded` : "All images are up to date", x.state === "ok" ? "ok" : "bad"); loadUnused(); CT.upd = null; loadCts(); },
       lost() { CT.pull = null; $("#btnPull").disabled = false; },
     });
   } catch (e) { toast(e.message, "bad"); }
@@ -469,6 +566,7 @@ function renderPull(its, info) {
     ${its.map(i => `<div class="pull-row"><span><b>${esc(i.names.join(", "))}</b><code>${esc(i.image)}</code></span><div class="pbar ${i.stage === "done" || i.stage === "same" ? "done" : i.stage === "wait" ? "idle" : ""}"><i style="width:${pctOf(i)}%"></i></div><span class="stat">${st(i)}</span></div>`).join("")}`;
 }
 $("#btnPull").onclick = () => startPull();
+$("#btnUpd").onclick = () => loadImgUpd(true);
 async function loadUnused() { try { const u = await api("/api/images/unused"); $("#btnPrune").dataset.tip = `${u.total} images, ${u.active} in use · ${u.reclaimable} could be freed`; CT.unused = u; } catch { /* button stays */ } }
 $("#btnPrune").onclick = () => {
   const u = CT.unused || {};

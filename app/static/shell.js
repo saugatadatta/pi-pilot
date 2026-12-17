@@ -404,8 +404,17 @@ $("#keyCopy").addEventListener("click", async () => { (await copyText($("#keyLin
 // ---- my account ----
 function renderAccount() {
   $("#acctAside").textContent = `${ME.user} · ${ME.role === "admin" ? "Admin" : "Read Only"}`;
-  $("#tsInfo").innerHTML = `<span class="st ok">On</span> · Authenticator app · ${ME.recovery_left} of 10 recovery codes left`;
+  const off = !ME.totp;
+  $("#tsInfo").innerHTML = off ? `<span class="st off">Off</span> · Optional for Read Only users. Turning it on protects your account if your password leaks.`
+    : `<span class="st ok">On</span> · Authenticator app · ${ME.recovery_left} of 10 recovery codes left`;
+  $("#ts2faBtn").textContent = off ? "Set Up…" : "Move To A New Phone…";
+  $("#ts2faOff").hidden = off || ME.role === "admin";
+  $("#mTsBtn").textContent = off ? "Set Up Two-Step Sign-In…" : "Move Two-Step To A New Phone…";
+  const m = $("#mTs"); m.classList.toggle("offline", off); m.lastChild.textContent = off ? "Two-Step Sign-In Off" : "Two-Step Sign-In On";
 }
+$("#ts2faOff").addEventListener("click", () => gdlg({ title: "Turn Off Two-Step Sign-In?", ok: "Turn Off", cls: "btn danger",
+  html: `<p>You'll sign in with just your password. Your recovery codes stop working. You can set it up again any time.</p>`,
+  run: async () => { await api("/api/auth/totp/off", {}); ME = await api("/api/auth/state"); renderAccount(); toast("Two-step sign-in is off", "ok"); } }));
 function changePassword() {
   gdlg({ title: "Change Password", ok: "Change Password",
     html: `<p>Your other signed-in devices are signed out.</p><label class="field"><span>Current Password</span><input class="search plainin" type="password" id="cpOld" autocomplete="current-password"></label>
@@ -420,11 +429,14 @@ async function move2fa() {
   let d;
   try { d = await api("/api/auth/totp/new", {}); } catch (e) { if (e.message !== "Cancelled: no code entered") toast(e.message, "bad"); return; }
   let val;
-  gdlg({ title: "Move Two-Step To A New Phone", wide: true, ok: "Verify And Switch",
-    html: `<p>Scan this with the authenticator app on your new phone, then enter the code it shows. Until then, your old phone keeps working.</p>
+  const first = !ME.totp;
+  gdlg({ title: first ? "Set Up Two-Step Sign-In" : "Move Two-Step To A New Phone", wide: true, ok: first ? "Verify And Turn On" : "Verify And Switch",
+    html: `<p>${first ? "Scan this with an authenticator app, then enter the code it shows." : "Scan this with the authenticator app on your new phone, then enter the code it shows. Until then, your old phone keeps working."}</p>
       <div class="enrol"><div class="qr">${d.qr}</div><div><span class="flabel">Can't Scan? Type This Key</span><code class="secret">${esc(d.secret)}</code><span class="flabel">Account</span><span class="mono small">${esc(d.account)}</span></div></div>
       <div class="field"><span>Code From The New Phone</span><div class="otp sm" id="mvOtp"></div></div>`,
-    run: async () => { const code = val(); if (code.length !== 6) throw new Error("Enter the 6-digit code."); await api("/api/auth/totp/verify", { code }); toast("Two-step sign-in moved to the new phone", "ok"); } });
+    run: async () => { const code = val(); if (code.length !== 6) throw new Error("Enter the 6-digit code."); const r = await api("/api/auth/totp/verify", { code }); ME = await api("/api/auth/state"); renderAccount();
+      toast(first ? "Two-step sign-in is on" : "Two-step sign-in moved to the new phone", "ok");
+      if (r.recovery) setTimeout(() => showRecovery(r.recovery), 250); } });
   val = otpBoxes($("#mvOtp"), () => $("#gOk").click());
 }
 $("#signOutOthers").addEventListener("click", () => gdlg({ title: "Sign Out Everywhere Else?", ok: "Sign Out Others", cls: "btn danger",
@@ -442,10 +454,11 @@ const AV_COL = ["#e11d63", "#0ea5e9", "#8b5cf6", "#10b981", "#f97316", "#6366f1"
 const avColor = n => AV_COL[[...n].reduce((a, c) => a + c.charCodeAt(0), 0) % AV_COL.length];
 function renderUsers() {
   $("#cntUsers").textContent = USERS.length;
-  $("#usersAside").textContent = `${USERS.length} User${USERS.length === 1 ? "" : "s"} · Two-Step Sign-In Required`;
+  $("#usersAside").textContent = `${USERS.length} User${USERS.length === 1 ? "" : "s"} · Two-Step Required For Admins`;
   $("#userBody").innerHTML = USERS.map(u => {
     const role = u.role === "admin" ? `<span class="role admin">${ico("shield")}Admin</span>` : `<span class="role ro">${ico("eye")}Read Only</span>`;
     const ts = u.totp ? `<span class="st ok">On</span><small class="sub2">Authenticator app · ${u.recovery_left} code${u.recovery_left === 1 ? "" : "s"} left</small>`
+      : u.totp_skip ? `<span class="st off">Off</span><small class="sub2">Read Only, chose to skip it</small>`
       : `<span class="st warn">Not Set Up Yet</span><small class="sub2">${u.otp_exp ? `Sets it up at first sign-in · one-time password ends in ${Math.max(1, Math.round((u.otp_exp - Date.now() / 1000) / 3600))} h` : "Sets it up at next sign-in"}</small>`;
     const last = u.last ? `${ago(u.last.t)}<small class="sub2">${esc(u.last.ua || "")}${u.last.ip ? " · " + esc(u.last.ip) : ""}</small>` : `<span class="muted">Never</span>`;
     return `<tr class="${u.pending ? "is-pending" : ""}"><td><span class="srow"><span class="av" style="background:${avColor(u.name)}">${esc(u.name[0])}</span><span><b>${esc(u.name)}${u.me ? ' <em class="you">You</em>' : ""}</b><small class="dadded">Added ${ago(u.created).toLowerCase()}${u.created_by ? " by " + esc(u.created_by) : ""}</small><small class="mrole">${u.role === "admin" ? "Admin" : "Read Only"}</small></span></span></td>
@@ -694,3 +707,11 @@ $("#addScrim form").addEventListener("submit", e => { e.preventDefault(); runAdd
   if (!SERVERS.length && ME.role === "admin") openTab("welcome"); else openTab(first);
   setInterval(refreshServers, 5000);
 })();
+
+// Recovery codes after turning two-step sign-in on from My Account (shown once)
+function showRecovery(codes) {
+  gdlg({ title: "Save Your Recovery Codes", ok: "Done", cancel: "",
+    html: `<p>Each code signs you in once if you lose your phone. They're shown only now.</p><div class="rcgrid">${codes.map(c => `<code>${esc(c)}</code>`).join("")}</div>
+      <div class="btns" style="margin-top:12px"><button class="btn sm" id="rcCopyAll">Copy All</button></div>` });
+  $("#rcCopyAll").onclick = async () => { (await copyText(codes.join("\n"))) ? toast("Copied", "ok") : toast("Couldn't copy: select them and press Ctrl+C", "bad"); };
+}
