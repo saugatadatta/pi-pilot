@@ -517,3 +517,24 @@ body.ro #s-servers, body.ro #s-key, body.ro #s-watch, body.ro #s-users, body.ro 
 .pickrow:last-child { border-bottom: 0; }
 .pickrow b { display: block; font-weight: 600; }
 .pickrow small { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* App Settings → Email */
+.mailrows > div > span:first-child { min-width: 0; }
+.mailin { display: flex; gap: 8px; width: 440px; max-width: 100%; flex: none; }
+.mailin .search { width: auto; flex: 1; min-width: 0; }
+.mailin .mport { flex: 0 0 76px; }
+.mailrows .mailfoot { align-items: center; background: var(--raised); }
+.mailnote { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; color: var(--muted); max-width: 560px; }
+.mailnote .ico { width: 14px; height: 14px; flex: none; margin-top: 2px; }
+.mailfoot .btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.mailprev { border: 1px solid var(--border); }
+.mailmeta { display: grid; gap: 4px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--raised); font-size: 13px; }
+.mailmeta b { display: inline-block; width: 64px; color: var(--muted); font-weight: 500; }
+#mailFrame { display: block; width: 100%; height: min(560px, calc(100dvh - 260px)); border: 0; background: #f1f5f9; }
+@media (max-width: 760px) {
+  .mailrows > div { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .mailin { width: 100%; }
+  .mailfoot .btns { justify-content: flex-start; }
+}
+.mailrows #mSec { width: 440px; max-width: 100%; } .mailrows #mSec button { flex: 1; }
+#gDialog.mailwide { width: min(720px, calc(100vw - 24px)); }

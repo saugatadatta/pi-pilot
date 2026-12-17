@@ -393,6 +393,7 @@ async function loadCts() {
   setBadge("containers", CT.list.length);
   renderCts();
   if (!CT.upd && !CT.updBusy) loadImgUpd(false);
+  if (typeof auLoad === "function") auLoad();
 }
 // Image updates: does each image's registry have a newer one? Checked from the server, cached 6 hours.
 async function loadImgUpd(fresh) {
@@ -440,11 +441,12 @@ function renderCts() {
         ${run || paused ? `<button class="iconbtn danger" data-tip="${self ? "Pi Pilot can't stop itself" : "Stop"}" data-act="stop" data-name="${esc(c.name)}" ${self ? "disabled" : ""}>${ico("stop")}</button>` : `<button class="iconbtn" data-tip="Start" data-act="start" data-name="${esc(c.name)}">${ico("play")}</button>`}
         <button class="iconbtn" data-tip="Restart" data-act="restart" data-name="${esc(c.name)}" ${run ? "" : "disabled"}>${ico("restart")}</button>
         <button class="iconbtn" data-tip="Open A Shell Inside" data-act="shell" data-name="${esc(c.name)}" ${run ? "" : "disabled"}>${ico("terminal")}</button>
-        <button class="iconbtn" data-tip="More" data-more="${esc(c.name)}" data-menu-btn>${ico("dots")}</button></span></td></tr>`;
+        ${typeof auBtn === "function" ? auBtn(c) : ""}<button class="iconbtn" data-tip="More" data-more="${esc(c.name)}" data-menu-btn>${ico("dots")}</button></span></td></tr>`;
   }).join("");
   for (const n of [...CT.sel]) if (!CT.list.some(c => c.name === n)) CT.sel.delete(n);
   const n = CT.sel.size; $("#bulk").hidden = !n; $("#bulkCount").textContent = `${n} Selected`;
   $("#ckAll").checked = n > 0 && n === CT.list.length; $("#ckAll").indeterminate = n > 0 && n < CT.list.length;
+  if (typeof auCount === "function") auCount();
   renderCtLower();
 }
 const ctByName = n => CT.list.find(c => c.name === n);
@@ -457,6 +459,7 @@ async function ctAction(a, name) {
   if (a === "start" || a === "unpause" || a === "pause") return ctDo(name, a, `${name} ${a === "pause" ? "paused" : a === "unpause" ? "resumed" : "started"}`);
   if (a === "shell") return openTerm("ct", name);
   if (a === "logs") { CT.focus = name; setCtTab("logs"); renderCts(); return; }
+  if (a === "auto") return auOpen(name);
   if (a === "inspect") { CT.focus = name; setCtTab("details"); renderCts(); return; }
   if (a === "pull") return startPull([name]);
   if (a === "recreate") return confirmDo(`Recreate ${name}?`, `<p>Replaces the container with a new one from the newest local copy of <span class="mono">${esc(c.image)}</span>, keeping its settings, volumes and networks.</p><ul><li>It is down for a few seconds.</li><li>Pull the latest image first to get a newer version.</li></ul>`, "Recreate", "btn primary", async () => {
@@ -484,7 +487,7 @@ function ctMenu(name, btn, x, y) {
   const run = c.state === "running", paused = c.state === "paused", self = name === "pi-pilot";
   const up = run || paused;   // a paused container can be stopped or restarted, not started
   const html = `<button data-v="logs">Show Logs</button><button data-v="${up ? "stop" : "start"}" ${self && up ? "disabled" : ""}>${up ? "Stop…" : "Start"}</button><button data-v="restart" ${up ? "" : "disabled"}>Restart…</button><button data-v="shell" ${run ? "" : "disabled"}>Open Shell Inside</button><hr>
-    <button data-v="${c.state === "paused" ? "unpause" : "pause"}" ${self || !(run || c.state === "paused") ? "disabled" : ""}>${c.state === "paused" ? "Resume" : "Pause"}</button><button data-v="pull">Pull Latest Image</button><button data-v="recreate">Recreate With Latest Image…</button><button data-v="policy">Restart Policy…</button><button data-v="inspect">Details</button><hr><button data-v="remove" class="danger" ${self ? "disabled" : ""}>Remove Container…</button>`;
+    <button data-v="${c.state === "paused" ? "unpause" : "pause"}" ${self || !(run || c.state === "paused") ? "disabled" : ""}>${c.state === "paused" ? "Resume" : "Pause"}</button><button data-v="pull">Pull Latest Image</button><button data-v="auto">Auto-Update…</button><button data-v="recreate">Recreate With Latest Image…</button><button data-v="policy">Restart Policy…</button><button data-v="inspect">Details</button><hr><button data-v="remove" class="danger" ${self ? "disabled" : ""}>Remove Container…</button>`;
   if (btn) menuAt(btn, html, v => ctAction(v, name)); else openMenu(html, x, y, v => ctAction(v, name));
 }
 $("#ckAll").onchange = e => { CT.list.forEach(c => e.target.checked ? CT.sel.add(c.name) : CT.sel.delete(c.name)); renderCts(); };
@@ -508,7 +511,8 @@ function renderCtLower() {
   if (!c) { $("#logName").textContent = "–"; $("#logMeta").textContent = ""; $("#ctLog").innerHTML = ""; CT.es?.close(); CT.es = null; CT.shown = null; return; }
   $("#logName").textContent = c.name;
   $("#logMeta").textContent = `${c.image} · ${c.netmode === "host" ? "host network" : Object.entries(c.networks || {}).map(([n, ip]) => `${n} ${ip}`).join(", ")} · restart ${(POLICY[c.policy] || c.policy).toLowerCase()}`;
-  $("#ctLog").hidden = CT.tab !== "logs"; $("#ctFacts").hidden = CT.tab !== "details";
+  $("#ctLog").hidden = CT.tab !== "logs"; $("#ctFacts").hidden = CT.tab !== "details"; $("#ctUpd").hidden = CT.tab !== "updates";
+  if (CT.tab === "updates") { CT.es?.close(); CT.es = null; CT.shown = null; $("#ctUpd").innerHTML = typeof auLower === "function" ? auLower(c) : ""; return; }
   if (CT.tab === "logs") {
     const key = c.name + "|" + CT.filter;
     if (CT.shown === key && CT.es) return;

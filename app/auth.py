@@ -57,7 +57,8 @@ WORDS = ("acorn amber anchor apple arrow aspen atlas autumn badge bamboo banjo b
          "sequoia shadow shell sierra silver slate sparrow spruce star stone summit sunset swan tango tiger timber topaz "
          "tulip tundra velvet violet walnut willow winter yarrow zephyr").split()
 RISKY = ("/api/app/users", "/api/app/key", "/api/users/keys", "/api/overclock/apply", "/api/overclock/stock",
-         "/api/overclock/settings", "/api/firewall/enable", "/api/firewall/disable", "/api/firewall/port")
+         "/api/overclock/settings", "/api/firewall/enable", "/api/firewall/disable", "/api/firewall/port",
+         "/api/app/smtp", "/api/autoupdate")
 RO_ALLOWED_POST = ("/api/auth/", "/api/notes/read")
 RO_BLOCKED_GET = ("/api/term", "/api/backup", "/api/app/", "/api/users", "/api/logs/export")   # GET /api/app/servers is let through below
 RO_OPEN_GET = ("/api/app/servers",)

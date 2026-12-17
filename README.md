@@ -28,6 +28,12 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   containers, copy and paste, a pop-out window and an extra key row on phones.
 - **Admin and read-only users, two-step sign-in.** Authenticator-app codes (TOTP) with recovery codes are required
   for admins; Read Only users may skip them. Risky changes ask for a fresh code first.
+- **Automatic container updates.** Per container, or one setting for all: check the registry hourly, every 6 hours,
+  daily or weekly, then either **download only** (only the newest image is kept, earlier downloads nothing uses are
+  deleted) or **download and redeploy** (Compose containers with `docker compose up -d`, others recreated with exactly
+  the same ports, volumes, networks and settings). If the new container doesn't keep running or fails its health
+  check, the old one is put back. The old image is removed only after a successful update. Every run is kept in a
+  history for 90 days, and an email report can go out through your SMTP server. Public registries only.
 - **fwknop port knocking.** For servers whose SSH port stays closed until a signed fwknop packet opens it. Read the
   keys from the fwknop client's QR code.
 - **Phone and tablet friendly.** Light and dark themes, flat and square.
@@ -98,7 +104,7 @@ client's QR image. Pi Pilot never changes a server's firewall to open SSH itself
 | Group | Screens |
 |---|---|
 | Monitor | Processes (sortable, grouped, end/priority, details panel), Performance (CPU time split, caches and flaws; memory detail; disk IOPS and file system; network packets, link and Docker networks; temperature) |
-| Containers | Containers with start, stop, restart, pause, logs, live stats, image update badges, image pull with progress, shell |
+| Containers | Containers with start, stop, restart, pause, logs, live stats, image update badges, automatic updates, image pull with progress, shell |
 | Network | Network And Routing (interfaces, routes, Docker networks map, speed test), Firewall |
 | Manage | Health Check, Updates And Software, Services, Startup, Scheduled Tasks (cron and timers, in plain words), Storage (drives, usage, drive speed test), Backup And Restore, Users And Logins, Logs |
 | System | Hardware, Overclock (Raspberry Pi only, with a trial boot that rolls back), System And Power |
@@ -114,7 +120,10 @@ or a failed service. Everything that changes a server asks for confirmation firs
   change anything, open a terminal, see App Settings, server accounts and sign-ins, or backups, and never get a
   server's address, port, sign-in user or fwknop settings: IP and MAC addresses are blanked in everything they're
   sent, live streams included. The server enforces all of this, not just the page.
-- No server passwords are stored. Secrets in command lines (tokens, passwords) are masked before they reach the page;
+- No server passwords are stored. The SMTP password for email reports is the one exception: it is kept encrypted
+  with a key in the data folder and never sent back to the page.
+- Pi Pilot never redeploys its own container unless you turn that on (it asks you to confirm, since nothing is left
+  to roll it back); by default it only downloads its own new image. Secrets in command lines (tokens, passwords) are masked before they reach the page;
   Read Only users see container environment variable names only.
 - Pi Pilot protects the SSH service and its own container from being stopped from its own pages.
 - Keep the page on your home network, or behind a tunnel with its own sign-in. Run it as `-Lan` only on networks you
@@ -134,6 +143,8 @@ app/                 the app: Python backend (asyncio + asyncssh) and the page (
   servers.py         server list, add / edit / test, fwknop (spa.py)
   host.py, live.py   the SSH link and live readings per server
   api_*.py           one file per area: processes, containers, units, network, maintenance …
+  autoupd.py         automatic container updates: settings, schedule, history (au_remote.py runs on the server)
+  mailer.py          email settings and the update report
   auth.py            users, sessions, two-step sign-in
   static/            shell (tabs), app screens, sign-in page, vendor libraries (xterm.js, jsQR)
 docker/              Dockerfile and docker-compose.yml

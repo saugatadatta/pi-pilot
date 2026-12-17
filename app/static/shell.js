@@ -90,7 +90,7 @@ function gdlg({ title, html = "", ok = "OK", cls = "btn primary", cancel = "Canc
   setTimeout(() => ($("#gBody input:not([type=checkbox]):not([type=radio])") || $("#gCancel")).focus(), 30);
   return new Promise(res => { gResolve = res; });
 }
-function gClose(v) { $("#gScrim").classList.remove("on"); const r = gResolve; gResolve = null; gRun = null; if (r) r(v); }
+function gClose(v) { $("#gDialog").classList.remove("mailwide"); $("#gScrim").classList.remove("on"); const r = gResolve; gResolve = null; gRun = null; if (r) r(v); }
 $("#gCancel").onclick = () => gClose(false);
 $("#gOk").onclick = async () => {
   if (!gRun) return gClose(true);
@@ -314,6 +314,7 @@ async function loadSettings() {
   {
     api("/api/app/key").then(k => { $("#keyLine").textContent = k.line; $("#keyFp").textContent = `Fingerprint ${k.fingerprint}`; $("#keyAside").textContent = `On ${k.used_by} Server${k.used_by === 1 ? "" : "s"}`; }).catch(() => {});
     loadUsers();
+    loadMail();
   }
 }
 function renderServers() {
@@ -739,3 +740,32 @@ function showRecovery(codes) {
       <div class="btns" style="margin-top:12px"><button class="btn sm" id="rcCopyAll">Copy All</button></div>` });
   $("#rcCopyAll").onclick = async () => { (await copyText(codes.join("\n"))) ? toast("Copied", "ok") : toast("Couldn't copy: select them and press Ctrl+C", "bad"); };
 }
+
+// ===================== Email =====================
+let MAIL = {};
+const mailSec = () => $("#mSec button.on")?.dataset.msec || "starttls";
+function renderMail() {
+  $("#mHost").value = MAIL.host || ""; $("#mPort").value = MAIL.port || 587;
+  $$("#mSec button").forEach(x => x.classList.toggle("on", x.dataset.msec === (MAIL.sec || "starttls")));
+  $("#mUser").value = MAIL.user || ""; $("#mPass").value = "";
+  $("#mPass").placeholder = MAIL.has_pass ? "Saved · type to change" : "App password";
+  $("#mFromName").value = MAIL.from_name || "Pi Pilot"; $("#mFrom").value = MAIL.from_addr || ""; $("#mTo").value = (MAIL.to || []).join(", ");
+  $("#mailAside").textContent = MAIL.host ? `Set Up · ${MAIL.host}` : "Not Set Up";
+}
+async function loadMail() { try { MAIL = await api("/api/app/smtp"); renderMail(); } catch (e) { toast(e.message, "bad"); } }
+const mailForm = () => ({ host: $("#mHost").value.trim(), port: +$("#mPort").value, sec: mailSec(), user: $("#mUser").value.trim(), password: $("#mPass").value,
+  from_name: $("#mFromName").value.trim(), from_addr: $("#mFrom").value.trim(), to: $("#mTo").value });
+$$("#mSec button").forEach(b => b.onclick = () => { $$("#mSec button").forEach(x => x.classList.toggle("on", x === b)); $("#mPort").value = { starttls: 587, ssl: 465, none: 25 }[b.dataset.msec]; });
+$("#mSave").onclick = async () => {
+  const b = $("#mSave"); b.disabled = true;
+  try { MAIL = await api("/api/app/smtp", mailForm()); renderMail(); toast("Email settings saved", "ok"); } catch (e) { toast(e.message, "bad"); } finally { b.disabled = false; }
+};
+$("#mTest").onclick = async () => {
+  const b = $("#mTest"), t = b.innerHTML; b.disabled = true; b.textContent = "Sending…";
+  try { const d = await api("/api/app/smtp/test", mailForm()); toast(`Test email sent to ${d.to.join(", ")}`, "ok"); } catch (e) { toast(e.message, "bad"); } finally { b.disabled = false; b.innerHTML = t; }
+};
+$("#mPreview").onclick = async () => {
+  let d; try { d = await api("/api/app/smtp/preview"); } catch (e) { return toast(e.message, "bad"); }
+  gdlg({ title: "Update Email Preview", ok: "", cancel: "Close", wide: true, html: `<div class="mailprev"><div class="mailmeta"><span><b>From</b>${esc($("#mFromName").value || "Pi Pilot")} &lt;${esc($("#mFrom").value || "pi-pilot@example.com")}&gt;</span><span><b>Subject</b>Pi Pilot · Example Server: 1 updated, 1 rolled back, 1 waiting</span></div><iframe id="mailFrame" title="Email preview" sandbox="allow-same-origin"></iframe></div>` });
+  $("#gDialog").classList.add("mailwide"); $("#mailFrame").srcdoc = d.html;
+};

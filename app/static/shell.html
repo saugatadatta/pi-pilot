@@ -40,6 +40,7 @@
       <button class="on" data-sec="s-servers"><svg class="ico"><use href="#i-server"/></svg><span>Servers</span><span class="cnt" id="cntServers"></span></button>
       <button data-sec="s-key" class="admin-only"><svg class="ico"><use href="#i-key"/></svg><span>Sign-In Key</span></button>
       <button data-sec="s-watch"><svg class="ico"><use href="#i-activity"/></svg><span>Monitoring</span></button>
+      <button data-sec="s-mail" class="admin-only"><svg class="ico"><use href="#i-mail"/></svg><span>Email</span></button>
       <button data-sec="s-account"><svg class="ico"><use href="#i-user"/></svg><span>My Account</span></button>
       <button data-sec="s-users" class="admin-only"><svg class="ico"><use href="#i-users"/></svg><span>Users</span><span class="cnt" id="cntUsers"></span></button>
       <button data-sec="s-look"><svg class="ico"><use href="#i-sun"/></svg><span>Appearance</span></button>
@@ -70,6 +71,18 @@
           <div><span><b>Open Tab</b><small>The server you're looking at streams in full detail.</small></span><button class="select" data-set="open_rate"></button></div>
           <div><span><b>Health Checks</b><small>Disk, memory, temperature, updates, failed services, containers.</small></span><button class="select" data-set="health_min"></button></div>
           <div><span><b>Open The Same Tabs Next Time</b><small>The servers you had open on this device.</small></span><button class="switch" role="switch" aria-checked="true" aria-label="Reopen tabs" id="reopenSw"></button></div>
+        </div>
+      </div>
+
+      <div class="panel admin-only" id="s-mail">
+        <div class="ph"><h3>Email</h3><span class="ph-right"><span class="aside" id="mailAside">Not Set Up</span></span></div>
+        <div class="rows mailrows">
+          <div><span><b>SMTP Server</b><small>The mail server Pi Pilot sends through.</small></span><span class="mailin"><input class="search plainin" id="mHost" placeholder="smtp.example.com" autocomplete="off" spellcheck="false"><input class="search plainin mono mport" id="mPort" value="587" inputmode="numeric" aria-label="Port"></span></div>
+          <div><span><b>Security</b><small>STARTTLS on 587 suits most providers; SSL/TLS uses 465.</small></span><div class="tabs" id="mSec"><button data-msec="starttls" class="on">STARTTLS</button><button data-msec="ssl">SSL/TLS</button><button data-msec="none">None</button></div></div>
+          <div><span><b>Sign In As</b><small>Leave both blank for a relay that needs no sign-in.</small></span><span class="mailin"><input class="search plainin" id="mUser" placeholder="User name" autocomplete="off" spellcheck="false"><input class="search plainin" id="mPass" type="password" placeholder="App password" autocomplete="new-password"></span></div>
+          <div><span><b>From</b><small>How the email shows up in the inbox.</small></span><span class="mailin"><input class="search plainin" id="mFromName" value="Pi Pilot" aria-label="From name"><input class="search plainin" id="mFrom" placeholder="pi-pilot@example.com" aria-label="From address" spellcheck="false"></span></div>
+          <div><span><b>Send To</b><small>One or more addresses, separated by commas.</small></span><span class="mailin"><input class="search plainin" id="mTo" placeholder="you@example.com" spellcheck="false"></span></div>
+          <div class="mailfoot"><span class="mailnote"><svg class="ico"><use href="#i-lock"/></svg>The password is kept encrypted on the Pi Pilot server and never shown again. Which updates send email is chosen per container under Containers → Auto-Update.</span><span class="btns"><button class="btn" id="mPreview">Preview Email…</button><button class="btn" id="mTest">Send Test Email</button><button class="btn primary" id="mSave">Save</button></span></div>
         </div>
       </div>
 
@@ -200,7 +213,8 @@
   <symbol id="i-qr" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v2M14 18h2v2M18 18h2v2"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><path d="M15 7a4 4 0 1 1-3.9 4.9L3 20v-3h3v-3h3l2.1-2.1A4 4 0 0 1 15 7zM16 10h.01"/></symbol>
   <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3 7 4-14 3 7h4"/></symbol>
-  <symbol id="i-user" viewBox="0 0 24 24"><path d="M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10z"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="m3 7 9 6 9-6"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><path d="M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10z"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M17 21a6 6 0 0 0-12 0M11 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21a6 6 0 0 0-4.5-5.8M16 5.1a4 4 0 0 1 0 7.8"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
