@@ -1160,7 +1160,7 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
 .bigstats > div > b:has(#sUp) { font-size: clamp(22px, 5.2cqi, 38px); }
 
 /* Performance strip on tablets and phones: tiles always fill their row, the figures are larger, and each tile
-   keeps a small live graph and its detail line instead of leaving empty space */
+   shows its detail line instead of leaving empty space (phones show text only) */
 @media (max-width: 1100px) {
   .perf-list { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
   .pitem b { font-size: 14px; }
@@ -1170,10 +1170,10 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
 }
 @media (max-width: 760px) {
   .perf-list { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .pitem { grid-column: span 2; display: flex; flex-direction: column-reverse; justify-content: flex-end; align-items: stretch; text-align: left; gap: 8px; }
+  .pitem { grid-column: span 2; display: block; text-align: left; }
   /* a last row of two or one stretches across the whole width */
   .pitem:nth-child(3n+1):nth-last-child(2), .pitem:nth-child(3n+1):nth-last-child(2) ~ .pitem { grid-column: span 3; }
   .pitem:nth-child(3n+1):last-child { grid-column: span 6; }
-  .pitem svg { display: block; width: 100%; height: 30px; }
+  .pitem svg { display: none; }
   .pitem .pv { font-size: 21px; }
 }
