@@ -191,8 +191,7 @@ async function loadSys() {
   $("#sysRows").innerHTML = `<div><div><b>Name On The Network</b><p><span class="mono">${esc(d.hostname)}</span> · reachable as ${esc(d.hostname)}.local</p></div><button class="btn sm" id="setHost">Change…</button></div>
     <div><div><b>Time Zone</b><p>${esc(d.tz || "Not set")}${d.ntp ? " · synced with internet time" : ' · <span class="warn">not synced</span>'}</p></div><button class="btn sm" id="setTz"></button></div>
     ${INFO.iface?.startsWith("wl") || LIVE.last?.wifi ? `<div><div><b>Wi-Fi Power Save</b><p>Saves a little power but adds delay to every reply. Off is better for a server.</p></div>${sw(d.powersave, 'id="setPs" aria-label="Wi-Fi power save"')}</div>` : ""}
-    <div><div><b>Keep Logs Across Restarts</b><p>Saves the system log on the drive (up to 200 MB), so you can see what happened before a crash or restart.</p></div>${sw(d.persistent_logs, 'id="setLogs" aria-label="Keep logs"')}</div>
-    <div><div><b>Pi Pilot Sign-In</b><p>Change the password for this page.</p></div><button class="btn sm" data-account>Change Password…</button></div>`;
+    <div><div><b>Keep Logs Across Restarts</b><p>Saves the system log on the drive (up to 200 MB), so you can see what happened before a crash or restart.</p></div>${sw(d.persistent_logs, 'id="setLogs" aria-label="Keep logs"')}</div>`;
   $("#cfgPre").textContent = d.config || "";
   $("#cfgPanel").hidden = !(d.config || "").trim();   // only Raspberry Pi has /boot/firmware/config.txt
   renderDetected();
@@ -224,18 +223,4 @@ $("#btnSched").onclick = () => {
   } });
   const SCH = pick($("#schWhen"), [["+15", "In 15 Minutes"], ["+60", "In 1 Hour"], ["02:00", "Tonight 02:00"], ["03:00", "Tonight 03:00"], ["04:00", "Tonight 04:00"], ["05:00", "Tonight 05:00"]].map(([v, label]) => ({ v, label })), "03:00", () => {});
 };
-// ----- account (Pi Pilot's own password) -----
-function accountDialog() {
-  dlg({ title: "Pi Pilot Account", html: `<p>One password protects this page. Sessions on other devices end when it changes.</p>
-    <label class="field"><span>Current Password</span><input type="password" class="search wide" id="pwOld" autocomplete="current-password"></label>
-    <label class="field"><span>New Password</span><input type="password" class="search wide" id="pwNew" autocomplete="new-password" placeholder="At least 10 characters"></label>
-    <label class="field"><span>Repeat New Password</span><input type="password" class="search wide" id="pwNew2" autocomplete="new-password"></label>
-    <p style="margin-top:12px"><button class="link danger" id="signOut" type="button">Sign Out Of This Browser</button></p>`, ok: "Change Password", run: async () => {
-      if ($("#pwNew").value !== $("#pwNew2").value) throw new Error("The new passwords don't match");
-      await api("/api/auth/password", { current: $("#pwOld").value, new: $("#pwNew").value }); toast("Password changed", "ok");
-    } });
-  $("#signOut").onclick = async () => { await api("/api/auth/logout", {}).catch(() => {}); location.href = "/login"; };
-}
-$("#btnAccount").onclick = accountDialog;
-document.addEventListener("click", e => { if (e.target.closest("[data-account]")) accountDialog(); });
 VIEWS.system = { enter: loadSys };
