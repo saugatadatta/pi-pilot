@@ -10,7 +10,7 @@
   --accent: #e11d63; --accent-2: #f9733f; --accent-soft: rgba(225, 29, 99, .09); --sel: #e8ecf1; --sel-hover: #e1e6ec; --accent-line: rgba(225, 29, 99, .35);
   --ok: #059669; --warn: #d97706; --bad: #dc2626; --info: #0284c7;
   --ok-soft: rgba(5, 150, 105, .10); --warn-soft: rgba(217, 119, 6, .11); --bad-soft: rgba(220, 38, 38, .09); --info-soft: rgba(2, 132, 199, .09);
-  --c-cpu: #0284c7; --c-mem: #7c3aed; --c-disk: #d97706; --c-net: #e11d63; --c-temp: #ea580c; --c-read: #0284c7;
+  --c-cpu: #0284c7; --c-mem: #7c3aed; --c-disk: #d97706; --c-net: #e11d63; --c-temp: #ea580c; --c-read: #0284c7; --c-power: #0d9488;
   --heat: 2, 132, 199;
   --hover: rgba(15, 23, 42, .035);
   --tip-bg: #0f172a; --tip-text: #f8fafc;
@@ -31,7 +31,7 @@
   --accent: #ff4d7d; --accent-2: #ff8a5c; --accent-soft: rgba(255, 77, 125, .13); --sel: rgba(255, 255, 255, .085); --sel-hover: rgba(255, 255, 255, .11); --accent-line: rgba(255, 77, 125, .45);
   --ok: #3ddc97; --warn: #ffb547; --bad: #ff5c6c; --info: #4cc9f0;
   --ok-soft: rgba(61, 220, 151, .10); --warn-soft: rgba(255, 181, 71, .11); --bad-soft: rgba(255, 92, 108, .11); --info-soft: rgba(76, 201, 240, .10);
-  --c-cpu: #4cc9f0; --c-mem: #a08bff; --c-disk: #ffb547; --c-net: #ff4d7d; --c-temp: #ff8a5c; --c-read: #4cc9f0;
+  --c-cpu: #4cc9f0; --c-mem: #a08bff; --c-disk: #ffb547; --c-net: #ff4d7d; --c-temp: #ff8a5c; --c-read: #4cc9f0; --c-power: #2dd4bf;
   --heat: 76, 201, 240;
   --hover: rgba(255, 255, 255, .035);
   --tip-bg: #f1f4f9; --tip-text: #0b0e14;
@@ -1150,3 +1150,30 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
 
 /* result badges stay one word on one line */
 .au-res { white-space: nowrap; }
+
+/* Performance figures grow with the space they have, so a wide panel isn't left mostly empty */
+.bigstats { container-type: inline-size; gap: 26px 24px; }
+.bigstats > div > span { font-size: 13px; margin-bottom: 4px; }
+.bigstats > div > b { font-size: clamp(26px, 7.4cqi, 52px); line-height: 1.1; letter-spacing: -.01em; }
+.bigstats > div > b small { font-size: clamp(13px, 2.2cqi, 17px); margin-left: 4px; }
+/* a long reading (uptime) steps down a size so it never clips */
+.bigstats > div > b:has(#sUp) { font-size: clamp(22px, 5.2cqi, 38px); }
+
+/* Performance strip on tablets and phones: tiles always fill their row, the figures are larger, and each tile
+   keeps a small live graph and its detail line instead of leaving empty space */
+@media (max-width: 1100px) {
+  .perf-list { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .pitem b { font-size: 14px; }
+  .pitem .pv { margin-top: 4px; font-size: 22px; line-height: 1.15; }
+  .pitem .pv small { font-size: 12.5px; margin-left: 3px; }
+  .pitem > span > small { display: block; margin-top: 3px; font-size: 11.5px; }
+}
+@media (max-width: 760px) {
+  .perf-list { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .pitem { grid-column: span 2; display: flex; flex-direction: column-reverse; justify-content: flex-end; align-items: stretch; text-align: left; gap: 8px; }
+  /* a last row of two or one stretches across the whole width */
+  .pitem:nth-child(3n+1):nth-last-child(2), .pitem:nth-child(3n+1):nth-last-child(2) ~ .pitem { grid-column: span 3; }
+  .pitem:nth-child(3n+1):last-child { grid-column: span 6; }
+  .pitem svg { display: block; width: 100%; height: 30px; }
+  .pitem .pv { font-size: 21px; }
+}

@@ -194,7 +194,7 @@ addEventListener("keydown", e => { if (e.key === "Delete" && current === "proces
 VIEWS.processes = { enter: () => renderProcs(), escape: () => $("#detail").classList.remove("on") };
 
 // ===================== performance =====================
-let perfSel = "cpu", cpuMode = "overall", DRIVE = null, PINFO = null, DNETS = null;
+let perfSel = UI.perf || "cpu", cpuMode = UI.cpuMode || "overall", DRIVE = null, PINFO = null, DNETS = null;
 // Hardware facts (CPU layout, caches, file system, network card) change rarely: read once per visit.
 async function loadPinfo() {
   if (PINFO) return;
@@ -219,7 +219,8 @@ const perfDefs = [
   { id: "mem", title: "Memory", color: "--c-mem", big: s => [(memUsed(s) / 1024).toFixed(2), `/ ${(s.mem.total / 1048576).toFixed(1)} GB`], sub: s => `${(memUsed(s) / (s.mem.total / 1024) * 100).toFixed(0)}% In Use · ${fmt.bytes(s.mem.cached * 1024)} Cached`, line: memUsed, max: s => s.mem.total / 1024 },
   { id: "disk", title: () => `Disk (${LIVE.last?.disk_dev || "–"})`, color: "--c-disk", big: s => [(s.disk?.busy ?? 0).toFixed(0), "% Active"], sub: s => `R ${fmt.rate(s.disk?.r)} · W ${fmt.rate(s.disk?.w)}`, line: s => s.disk?.busy, max: () => 100 },
   { id: "net", title: () => LIVE.last?.wifi ? "Wi-Fi" : "Ethernet", color: "--c-net", big: s => [((s.net?.rx || 0) * 8 / 1e6).toFixed(1), "Mbit/s In"], sub: s => `Out ${((s.net?.tx || 0) * 8 / 1e6).toFixed(1)} Mbit/s${s.wifi?.freq ? ` · ${s.wifi.freq < 3000 ? "2.4" : "5"} GHz` : s.iface ? ` · ${s.iface}` : ""}`, line: s => (s.net?.rx || 0) * 8 / 1e6, max: () => Math.max(5, ...series(s => ((s.net?.rx || 0) + 0) * 8 / 1e6)) * 1.15 },
-  { id: "temp", title: "Temperature", color: "--c-temp", na: s => !hasTemp(s), big: s => [s.temp.toFixed(1), "°C"], sub: s => INFO.pi ? `${thrText(s.thr)[0]} · Limit 80 °C` : "Limit 80 °C", line: s => s.temp, max: () => 90, min: 30 },
+  { id: "temp", title: () => LIVE.last?.volt != null ? "Temp & Power" : "Temperature", color: "--c-temp", na: s => !hasTemp(s), big: s => [s.temp.toFixed(1), "°C"],
+    sub: s => s.volt != null ? `${(s.vin ?? s.volt).toFixed(s.vin != null ? 2 : 3)} V · ${s.uv ? "Under-Voltage Now" : thrText(s.thr)[0] === "None Since Boot" ? "Supply OK" : thrText(s.thr)[0]}` : INFO.pi ? `${thrText(s.thr)[0]} · Limit 80 °C` : "Limit 80 °C", line: s => s.temp, max: () => 90, min: 30 },
 ];
 // A reading the server doesn't have (no temperature sensor on a VM) is left out, not shown empty.
 const shownDefs = s => perfDefs.filter(d => !d.na?.(s));
@@ -228,9 +229,9 @@ function renderPerfList() {
   const s = LIVE.last; if (!s) { $("#perfList").innerHTML = `<p class="empty">Waiting for the first reading…</p>`; return; }
   const defs = shownDefs(s);
   $("#perfList").innerHTML = defs.map(d => `<button class="pitem ${d.id === perfSel ? "on" : ""}" data-p="${d.id}" style="--ic: var(${d.color})"><svg data-mini="${d.id}"></svg><span><b>${esc(ptitle(d))}</b><span class="pv">${d.big(s)[0]}<small>${d.big(s)[1]}</small></span><small>${esc(d.sub(s))}</small></span></button>`).join("");
-  defs.forEach(d => drawSvg($(`svg[data-mini="${d.id}"]`), [[series(d.line), d.color]], d.max(s), { min: d.min, grid: false, head: false, n: N }));
+  defs.forEach(d => drawSvg($(`svg[data-mini="${d.id}"]`), [[series(d.line), d.color]], d.max(s), { min: typeof d.min === "function" ? d.min(s) : d.min, grid: false, head: false, n: N }));
 }
-$("#perfList").addEventListener("click", e => { const b = e.target.closest(".pitem"); if (b) { perfSel = b.dataset.p; renderPerf(); } });
+$("#perfList").addEventListener("click", e => { const b = e.target.closest(".pitem"); if (b) { perfSel = b.dataset.p; remember("perf", perfSel); renderPerf(); } });
 const stat = (label, val, unit = "", id = "") => `<div><span>${label}</span><b>${id ? `<span id="${id}">${val}</span>` : val}${unit ? `<small>${unit}</small>` : ""}</b></div>`;
 const foot = `<div class="gfoot"><span>60 Seconds</span><span>Now</span></div>`;
 function cpuHw() {
@@ -308,7 +309,7 @@ function renderPerf() {
         <div><dt data-tip="Average number of processes wanting the CPU over 1, 5 and 15 minutes. Below the core count means the CPU keeps up.">Load Average</dt><dd id="sLoads">${(s.load || []).map(x => x.toFixed(2)).join(" · ")}</dd></div>
         ${s.gov ? `<div><dt data-tip="How the CPU speed is chosen. ondemand raises it under load and drops it when idle.">Governor</dt><dd class="text">${esc(s.gov)}</dd></div>` : ""}${INFO.pi ? `<div><dt>Core Voltage</dt><dd>${s.volt ? s.volt.toFixed(3) : "–"}<span class="unit">V</span></dd></div>
         <div><dt>Throttling</dt><dd class="text st ${thrCls}">${thr}</dd></div><div><dt>Under-Voltage</dt><dd class="text st ${v & 0x10001 ? "bad" : "ok"}">${v & 1 ? "Now" : v & 0x10000 ? "Since Boot" : "Never Since Boot"}</dd></div>` : ""}${cpuHw()}</dl></div>`;
-    $$("[data-cm]", b).forEach(x => x.onclick = () => { cpuMode = x.dataset.cm; renderPerf(); });
+    $$("[data-cm]", b).forEach(x => x.onclick = () => { cpuMode = x.dataset.cm; remember("cpuMode", cpuMode); renderPerf(); });
   } else if (perfSel === "mem") {
     const used = memUsed(s), tot = m.total / 1024, cached = m.cached / 1024, free = m.free / 1024;
     b.innerHTML = `<div class="phead"><h2>Memory</h2><div class="model">${(tot / 1024).toFixed(1)} GB usable</div></div><div class="gcap"><span>Memory In Use</span><span>${(tot / 1024).toFixed(1)} GB</span></div><svg class="g big" id="gMain"></svg>${foot}
@@ -331,9 +332,11 @@ function renderPerf() {
       <dl class="ledger">${w.ssid ? `<div><dt>Network</dt><dd class="text">${esc(w.ssid)}</dd></div>` : ""}<div><dt>IPv4 Address</dt><dd class="text">${esc((INFO.ip || "").split("/")[0])}</dd></div><div><dt>Gateway</dt><dd class="text">${esc(INFO.gateway || "–")}</dd></div>
         ${s.wifi ? `<div><dt data-tip="Power save makes Wi-Fi sleep between packets, which adds delay.">Power Save</dt><dd class="text">${w.powersave ? "On" : "Off"}</dd></div><div><dt>Retries</dt><dd>${fmt.num(w.retries)}</dd></div>` : ""}${netHw(s)}</dl></div>${dockerNets(s)}`;
   } else {
-    b.innerHTML = `<div class="phead"><h2>Temperature</h2><div class="model">${INFO.pi ? "SoC Sensor" : "CPU Sensor"}${INFO.cooling ? " · " + esc(INFO.cooling) : ""}</div></div><div class="gcap"><span>°C</span><span>90 °C</span></div><svg class="g big" id="gMain"></svg><div class="gfoot"><span>60 Seconds</span><span>30 °C</span></div>
-      <div class="pstats"><div class="bigstats">${stat("Now", (s.temp ?? 0).toFixed(1), "°C", "sT")}${stat("Peak Today", LIVE.peak?.temp?.toFixed(1) ?? "–", "°C", "sPeak")}${stat("Headroom", (80 - (s.temp ?? 0)).toFixed(1), "°C", "sHd")}</div>
-      <dl class="ledger">${INFO.pi ? `<div><dt>Throttle Flags</dt><dd class="text st ${thrCls}" id="sThr">${thr}</dd></div>` : ""}<div><dt>Soft Limit</dt><dd>80<span class="unit">°C</span></dd></div></dl></div>`;
+    const pw = s.volt != null, vin = s.vin != null, uvEver = !!(v & 0x10000), vd = vin ? 2 : 3;
+    b.innerHTML = `<div class="phead"><h2>${pw ? "Temperature And Power" : "Temperature"}</h2><div class="model">${INFO.pi ? "SoC Sensor" : "CPU Sensor"}${INFO.cooling ? " · " + esc(INFO.cooling) : ""}</div></div><div class="gcap"><span>°C</span><span>90 °C</span></div><svg class="g ${pw ? "mid" : "big"}" id="gMain"></svg><div class="gfoot"><span>60 Seconds</span><span>30 °C</span></div>
+      ${pw ? `<div class="gcap"><span>${vin ? "Input Voltage" : "Core Voltage"}</span><span>${vin ? "5.40 V" : "1.10 V"}</span></div><svg class="g mid" id="gVolt"></svg><div class="gfoot"><span>60 Seconds</span><span>${vin ? "4.60 V" : "0.70 V"}</span></div>` : ""}
+      <div class="pstats"><div class="bigstats">${stat("Now", (s.temp ?? 0).toFixed(1), "°C", "sT")}${stat("Peak Today", LIVE.peak?.temp?.toFixed(1) ?? "–", "°C", "sPeak")}${stat("Headroom", (80 - (s.temp ?? 0)).toFixed(1), "°C", "sHd")}${pw ? stat(vin ? "Input" : "Core Voltage", (vin ? s.vin : s.volt).toFixed(vd), "V", "sV") + stat("Lowest", "–", "V", "sVlo") + stat("Highest", "–", "V", "sVhi") + (s.watts != null ? stat("Power Draw", s.watts.toFixed(1), "W", "sW") : "") : ""}</div>
+      <dl class="ledger">${pw ? `<div><dt data-tip="${vin ? "The firmware raises this alarm when the 5 V input sags too low." : "A Raspberry Pi 4 can't measure its 5 V input. The firmware raises this alarm when it sags below about 4.63 V."}">Supply</dt><dd class="text st ${s.uv ? "bad" : "ok"}" id="sUv">${s.uv ? "Under-Voltage Now" : "OK"}</dd></div><div><dt>Under-Voltage Since Boot</dt><dd class="text st ${uvEver ? "warn" : "ok"}">${uvEver ? "Has Happened" : "Never"}</dd></div>` : ""}${INFO.pi ? `<div><dt>Throttle Flags</dt><dd class="text st ${thrCls}" id="sThr">${thr}</dd></div>` : ""}<div><dt>Soft Limit</dt><dd>80<span class="unit">°C</span></dd></div>${pw ? `<div><dt data-tip="The core voltage follows the CPU speed: it rises under load and drops when idle.">CPU Speed</dt><dd><span id="sPclk">${((s.mhz || 0) / 1000).toFixed(2)}</span><span class="unit">GHz</span></dd></div>` : ""}</dl></div>`;
   }
   drawPerf();
 }
@@ -360,7 +363,16 @@ function drawPerf() {
   } else if (perfSel === "net") {
     const rx = series(x => (x.net?.rx || 0) * 8 / 1e6), tx = series(x => (x.net?.tx || 0) * 8 / 1e6), mx = Math.max(1, ...rx, ...tx) * 1.15;
     drawSvg(g, [[rx, "--c-net"], [tx, "--c-read", false]], mx, { n: N }); const e = $("#netMax"); if (e) e.textContent = mx.toFixed(1) + " Mbit/s";
-  } else if (g) drawSvg(g, [[series(x => x.temp), "--c-temp"]], 90, { min: 30, limit: 80, n: N });
+  } else if (g) {
+    drawSvg(g, [[series(x => x.temp), "--c-temp"]], 90, { min: 30, limit: 80, n: N });
+    const gv = $("#gVolt");
+    if (gv) {
+      const vin = s.vin != null, d = series(x => vin ? x.vin : x.volt);
+      drawSvg(gv, [[d, "--c-power"]], vin ? 5.4 : 1.1, vin ? { min: 4.6, limit: 4.63, limitText: "Under-Voltage Below 4.63 V", n: N } : { min: 0.7, n: N });
+      const ok = d.filter(x => x != null), e1 = $("#sVlo"), e2 = $("#sVhi");
+      if (ok.length && e1 && e2) { e1.textContent = Math.min(...ok).toFixed(vin ? 2 : 3); e2.textContent = Math.max(...ok).toFixed(vin ? 2 : 3); }
+    }
+  }
 }
 function updatePerfNumbers(s) {
   const set = (id, v) => { const e = $(id); if (e) e.textContent = v; }, m = s.mem || {};
@@ -376,13 +388,15 @@ function updatePerfNumbers(s) {
   set("#sPi", fmt.num(s.net?.rxp)); set("#sPo", fmt.num(s.net?.txp)); set("#sErr", fmt.num(s.net?.err)); if (s.net?.rxt != null) set("#sNtot", `Received ${fmt.bytes(s.net.rxt)} · Sent ${fmt.bytes(s.net.txt)}`);
   Object.entries(s.brs || {}).forEach(([br, b]) => { set("#dnt-" + CSS.escape(br), fmt.rate(b[0])); set("#dnr-" + CSS.escape(br), fmt.rate(b[1])); });
   if (hasTemp(s)) { set("#sT", s.temp.toFixed(1)); set("#sHd", (80 - s.temp).toFixed(1)); } set("#sPeak", LIVE.peak?.temp?.toFixed(1) ?? "–"); set("#sThr", thrText(s.thr)[0]);
+  if (s.volt != null) { set("#sV", (s.vin ?? s.volt).toFixed(s.vin != null ? 2 : 3)); set("#sPclk", ((s.mhz || 0) / 1000).toFixed(2)); if (s.watts != null) set("#sW", s.watts.toFixed(1));
+    const e = $("#sUv"); if (e) { e.textContent = s.uv ? "Under-Voltage Now" : "OK"; e.className = "text st " + (s.uv ? "bad" : "ok"); } }
 }
 onLive((s, hello) => { if (current !== "performance") return; if (hello || !$("#gMain") && !$("#gCore0")) renderPerf(); else { renderPerfList(); drawPerf(); updatePerfNumbers(s); } });
 addEventListener("resize", () => { if (current === "performance") { renderPerfList(); drawPerf(); } });
 VIEWS.performance = { enter: () => { DRIVE = null; PINFO = null; DNETS = null; renderPerf(); }, theme: () => renderPerf() };
 
 // ===================== containers =====================
-const CT = { list: [], sel: new Set(), focus: null, tab: "logs", follow: true, es: null, filter: "", timer: null, pull: null, inspect: {} };
+const CT = { list: [], sel: new Set(), focus: UI.ct || null, tab: "logs", follow: true, es: null, filter: "", timer: null, pull: null, inspect: {} };
 const POLICY = { "unless-stopped": "Unless Stopped", always: "Always", "on-failure": "On Failure", no: "Never" };
 async function loadCts() {
   const d = await load(null, () => api("/api/containers")); if (!d) return;
@@ -424,6 +438,7 @@ function ctLive(c) {
   return { cpu: sumk(ps, "cpu"), mem: sumk(ps, "mem"), net: netOf(cg) };
 }
 function renderCts() {
+  if (CT.focus) remember("ct", CT.focus);
   if (!CT.list.length) { $("#ctBody").innerHTML = emptyRow(9, "No containers on this server yet."); $("#bulk").hidden = true; renderCtLower(); return; }
   $("#ctBody").innerHTML = CT.list.map(c => {
     const run = c.state === "running", paused = c.state === "paused", lv = ctLive(c);

@@ -42,12 +42,12 @@ async function copyText(t) {
 function toast(t, kind) { const n = $("#toast"); n.textContent = t; n.dataset.kind = kind || ""; n.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => n.classList.remove("on"), kind === "bad" ? 5000 : 2600); }
 
 function otpBoxes(box, onFull) {
-  box.innerHTML = `${'<input inputmode="numeric" maxlength="1" autocomplete="one-time-code">'.repeat(3)}<i></i>${'<input inputmode="numeric" maxlength="1">'.repeat(3)}`;
+  box.innerHTML = `${'<input inputmode="numeric" autocomplete="one-time-code">'}${'<input inputmode="numeric" autocomplete="off">'.repeat(2)}<i></i>${'<input inputmode="numeric" autocomplete="off">'.repeat(3)}`;
   const ins = $$("input", box);
   ins.forEach((inp, i) => {
-    inp.addEventListener("input", () => { inp.value = inp.value.replace(/\D/g, "").slice(-1); if (inp.value && ins[i + 1]) ins[i + 1].focus(); if (onFull && ins.every(x => x.value)) onFull(); });
+    inp.addEventListener("input", () => { const d = inp.value.replace(/\D/g, ""); if (d.length > 1) { const at = d.length >= ins.length ? 0 : i; [...d.slice(0, ins.length - at)].forEach((c, j) => (ins[at + j].value = c)); (ins[Math.min(at + d.length, ins.length - 1)]).focus(); } else { inp.value = d; if (d && ins[i + 1]) ins[i + 1].focus(); } if (onFull && ins.every(x => x.value)) onFull(); });
     inp.addEventListener("keydown", e => { if (e.key === "Backspace" && !inp.value && ins[i - 1]) ins[i - 1].focus(); if (e.key === "Enter" && onFull) { e.preventDefault(); onFull(); } });
-    inp.addEventListener("paste", e => { e.preventDefault(); const d = (e.clipboardData.getData("text") || "").replace(/\D/g, "").slice(0, 6); [...d].forEach((c, j) => (ins[j].value = c)); (ins[d.length] || ins[5]).focus(); if (onFull && d.length === 6) onFull(); });
+    inp.addEventListener("paste", e => { e.preventDefault(); const d = (e.clipboardData.getData("text") || "").replace(/\D/g, "").slice(0, 6); ins.forEach((x, j) => (x.value = d[j] || "")); ins[Math.min(d.length, ins.length - 1)].focus(); if (onFull && d.length === 6) onFull(); });
   });
   return () => ins.map(i => i.value).join("");
 }
@@ -251,6 +251,7 @@ function openTab(id) {
     $("#stage").appendChild(f); FRAMES[id] = f;
   }
   ACTIVE = id;
+  try { sessionStorage.setItem("pp-active", id); } catch { /* private */ }
   $$("#stage > [data-pane]").forEach(p => p.classList.toggle("on", p.dataset.pane === id));
   if (id === "settings") loadSettings();
   renderTabs(); saveTabs(); closeAll();
@@ -302,6 +303,7 @@ async function refreshServers() {
 
 // ===================== App Settings =====================
 function goSec(id) {
+  try { sessionStorage.setItem("pp-sec", id); } catch { /* private */ }
   $$("#setnav button").forEach(x => x.classList.toggle("on", x.dataset.sec === id));
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -315,6 +317,12 @@ async function loadSettings() {
     api("/api/app/key").then(k => { $("#keyLine").textContent = k.line; $("#keyFp").textContent = `Fingerprint ${k.fingerprint}`; $("#keyAside").textContent = `On ${k.used_by} Server${k.used_by === 1 ? "" : "s"}`; }).catch(() => {});
     loadUsers();
     loadMail();
+  }
+  // after a refresh, come back to the section you were on (once: switching tabs later keeps your own scroll)
+  if (!loadSettings.restored) {
+    loadSettings.restored = true;
+    let sec = null; try { sec = sessionStorage.getItem("pp-sec"); } catch { /* private */ }
+    if (sec && document.getElementById(sec)) setTimeout(() => goSec(sec), 600);
   }
 }
 function renderServers() {
@@ -728,7 +736,10 @@ $("#addScrim form").addEventListener("submit", e => { e.preventDefault(); runAdd
   try { saved = JSON.parse(localStorage.getItem("pp-tabs") || "{}"); } catch { /* none */ }
   const want = SETTINGS.reopen_tabs !== false ? (saved.tabs || []).filter(id => id === "settings" || byId(id)) : [];
   want.forEach(id => { if (!TABS.includes(id)) TABS.push(id); });
-  const first = (want.includes(saved.active) && saved.active) || want[0] || (SERVERS[0] && SERVERS[0].id) || (ME.role === "admin" ? "settings" : "welcome");
+  let here = null; try { here = sessionStorage.getItem("pp-active"); } catch { /* private */ }
+  if (here && (here === "settings" || byId(here)) && !want.includes(here)) want.push(here);   // a refresh always comes back to this tab
+  if (here && want.includes(here) && !TABS.includes(here)) TABS.push(here);
+  const first = (here && want.includes(here) && here) || (want.includes(saved.active) && saved.active) || want[0] || (SERVERS[0] && SERVERS[0].id) || (ME.role === "admin" ? "settings" : "welcome");
   if (!SERVERS.length && ME.role === "admin") openTab("welcome"); else openTab(first);
   setInterval(refreshServers, 5000);
 })();

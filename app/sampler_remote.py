@@ -104,6 +104,48 @@ DISK = root_disk()
 IFACE = route_iface()
 TEMP = temp_path()
 WIRELESS = os.path.isdir(f"/sys/class/net/{IFACE}/wireless") or os.path.isdir(f"/sys/class/net/{IFACE}/phy80211")
+
+
+def _uv_path():
+    """Raspberry Pi: the firmware's under-voltage alarm (1 while the supply is too low)."""
+    try:
+        for h in os.listdir("/sys/class/hwmon"):
+            if rd(f"/sys/class/hwmon/{h}/name").strip() == "rpi_volt" and os.path.exists(f"/sys/class/hwmon/{h}/in0_lcrit_alarm"):
+                return f"/sys/class/hwmon/{h}/in0_lcrit_alarm"
+    except OSError:
+        pass
+    return None
+
+
+UV = _uv_path()
+VC = any(os.access(os.path.join(d, "vcgencmd"), os.X_OK) for d in os.environ.get("PATH", "/usr/bin:/bin").split(":") + ["/usr/bin"])
+PMIC = [VC]   # Raspberry Pi 5 can read its 5 V input and every rail's current; earlier models can't
+
+
+def power():
+    """Core voltage every reading; on a Pi 5 also the 5 V input and the board's power draw."""
+    out = {}
+    if not VC:
+        return out
+    v = vc("measure_volts", "core").split("=")[-1].rstrip("V")
+    try:
+        out["volt"] = float(v)
+    except ValueError:
+        pass
+    if UV:
+        out["uv"] = rd(UV).strip() == "1"
+    if PMIC[0]:
+        volts, amps = {}, {}
+        for ln in vc("pmic_read_adc").splitlines():
+            m = _re.match(r"\s*(\S+)_([AV])\s+\w+\(\d+\)=([\d.]+)[AV]", ln)
+            if m:
+                (volts if m.group(2) == "V" else amps)[m.group(1)] = float(m.group(3))
+        if "EXT5V" not in volts:
+            PMIC[0] = False
+        else:
+            out["vin"] = round(volts["EXT5V"], 3)
+            out["watts"] = round(sum(a * volts[k] for k, a in amps.items() if k in volts), 2)
+    return out
 HOSTNS = os.readlink("/proc/1/ns/net") if os.path.exists("/proc/1/ns/net") else ""
 
 
@@ -283,12 +325,11 @@ def sample(dt):
     out["up"] = int(float(rd("/proc/uptime", "0 0").split()[0]))
     if tick % 5 == 1:
         SLOW["thr"] = vc("get_throttled").split("=")[-1]
-        v = vc("measure_volts", "core").split("=")[-1].rstrip("V")
-        SLOW["volt"] = float(v) if v else None
         SLOW["wifi"] = wifi()
         SLOW["gov"] = rd("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").strip()
         SLOW["maxmhz"] = int(rd("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq", "0") or 0) // 1000 or None
-    out.update({k: SLOW.get(k) for k in ("thr", "volt", "wifi", "gov", "maxmhz")})
+    out.update({k: SLOW.get(k) for k in ("thr", "wifi", "gov", "maxmhz")})
+    out.update(power())
 
     m = meminfo()
     vm = vmstat()

@@ -26,8 +26,9 @@ async function refreshBadges() {
   prepTables();
   const d = await refreshInfo();
   if (!d) await sleep(1500);
-  const want = (location.hash || "").slice(1);
+  const want = (location.hash || "").slice(1) || UI.view;
   go(VIEWS[want] ? want : "processes");
+  restoreTabs();
   liveStart();
   loadNotes();
   restoreTerms();

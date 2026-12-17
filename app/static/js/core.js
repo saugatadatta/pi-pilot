@@ -53,6 +53,19 @@ const fmt = {
 // This page shows one server; the server's id travels with every request (?s=), so links and live streams work too.
 const SID = new URLSearchParams(location.search).get("s") || "";
 const FRAMED = window.top !== window;
+// ---------- where you were: a page refresh comes back to the same screen, sub-tab and selection (this browser tab only) ----------
+const UIKEY = "pp-ui:" + SID;
+const UI = (() => { try { return JSON.parse(sessionStorage.getItem(UIKEY) || "{}"); } catch { return {}; } })();
+function remember(k, v) { if (UI[k] === v) return; UI[k] = v; try { sessionStorage.setItem(UIKEY, JSON.stringify(UI)); } catch { /* private mode */ } }
+// Every row of sub-tabs (Grouped / Flat, Logs / Details, Available / Installed...) is remembered by its id and position.
+document.addEventListener("click", e => { const b = e.target.closest(".tabs[id] > button"); if (b) remember("tab:" + b.parentElement.id, [...b.parentElement.children].indexOf(b)); });
+function restoreTabs() {
+  Object.entries(UI).forEach(([k, i]) => {
+    if (!k.startsWith("tab:")) return;
+    const b = document.getElementById(k.slice(4))?.children[i];
+    if (b && !b.classList.contains("on") && !b.disabled) b.click();
+  });
+}
 function sUrl(path) {
   if (!SID || !path.startsWith("/api/") || path.startsWith("/api/auth/") || path.startsWith("/api/app/")) return path;
   return path + (path.includes("?") ? "&" : "?") + "s=" + encodeURIComponent(SID);
@@ -81,7 +94,7 @@ function askCode() {
     el = document.createElement("div"); el.className = "scrim codescrim"; el.id = "codeScrim";
     el.innerHTML = `<div class="dialog codeask" role="dialog" aria-modal="true" aria-labelledby="caTitle"><h3 id="caTitle">Enter Your Code</h3>
       <p>This change needs a fresh code from your authenticator app.</p>
-      <div class="otp">${"<input inputmode=\"numeric\" maxlength=\"1\" autocomplete=\"one-time-code\">".repeat(3)}<i></i>${"<input inputmode=\"numeric\" maxlength=\"1\">".repeat(3)}</div>
+      <div class="otp"><input inputmode="numeric" autocomplete="one-time-code">${"<input inputmode=\"numeric\" autocomplete=\"off\">".repeat(2)}<i></i>${"<input inputmode=\"numeric\" autocomplete=\"off\">".repeat(3)}</div>
       <p class="derr bad" hidden></p>
       <div class="btns"><span style="flex:1"></span><button class="btn" data-cc>Cancel</button><button class="btn primary" data-cok>Continue</button></div></div>`;
     document.body.appendChild(el);
@@ -106,9 +119,9 @@ function askCode() {
 function otpBoxes(box, onFull) {
   const ins = $$("input", box);
   ins.forEach((inp, i) => {
-    inp.addEventListener("input", () => { inp.value = inp.value.replace(/\D/g, "").slice(-1); if (inp.value && ins[i + 1]) ins[i + 1].focus(); if (onFull && ins.every(x => x.value)) onFull(); });
+    inp.addEventListener("input", () => { const d = inp.value.replace(/\D/g, ""); if (d.length > 1) { const at = d.length >= ins.length ? 0 : i; [...d.slice(0, ins.length - at)].forEach((c, j) => (ins[at + j].value = c)); (ins[Math.min(at + d.length, ins.length - 1)]).focus(); } else { inp.value = d; if (d && ins[i + 1]) ins[i + 1].focus(); } if (onFull && ins.every(x => x.value)) onFull(); });
     inp.addEventListener("keydown", e => { if (e.key === "Backspace" && !inp.value && ins[i - 1]) ins[i - 1].focus(); if (e.key === "Enter" && onFull) onFull(); });
-    inp.addEventListener("paste", e => { e.preventDefault(); const d = (e.clipboardData.getData("text") || "").replace(/\D/g, "").slice(0, ins.length); [...d].forEach((c, j) => (ins[j].value = c)); (ins[d.length] || ins[ins.length - 1]).focus(); if (onFull && d.length === ins.length) onFull(); });
+    inp.addEventListener("paste", e => { e.preventDefault(); const d = (e.clipboardData.getData("text") || "").replace(/\D/g, "").slice(0, ins.length); ins.forEach((x, j) => (x.value = d[j] || "")); ins[Math.min(d.length, ins.length - 1)].focus(); if (onFull && d.length === ins.length) onFull(); });
   });
 }
 // Runs an action and shows a toast for the result. Returns the data, or null when it failed.
@@ -268,6 +281,7 @@ function go(id, opts = {}) {
   $("#viewTitle").textContent = TITLES[id];
   $("#topSub").textContent = "";
   if (location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
+  remember("view", id);
   document.body.classList.remove("navopen");
   closeMenu();
   if (first || opts.reload) VIEWS[id]?.enter?.();
@@ -316,7 +330,7 @@ function drawSvg(svg, lines, max, opts = {}) {
   s += "</defs>";
   if (grid) { for (let i = 1; i < 10; i++) s += `<line class="gridl" x1="${i * w / 10}" x2="${i * w / 10}" y1="0" y2="${h}"/>`; for (let i = 1; i < 5; i++) s += `<line class="gridl" x1="0" x2="${w}" y1="${i * h / 5}" y2="${i * h / 5}"/>`; }
   const Y = v => h - 3 - (Math.max(min, Math.min(v, max)) - min) / (max - min || 1) * (h - 8);
-  if (opts.limit) s += `<line class="limit" x1="0" x2="${w}" y1="${Y(opts.limit)}" y2="${Y(opts.limit)}"/><text class="lbl" x="8" y="${Y(opts.limit) - 6}" fill="${css("--bad")}">Throttle Limit ${opts.limit} °C</text>`;
+  if (opts.limit) s += `<line class="limit" x1="0" x2="${w}" y1="${Y(opts.limit)}" y2="${Y(opts.limit)}"/><text class="lbl" x="8" y="${Y(opts.limit) - 6}" fill="${css("--bad")}">${opts.limitText ?? `Throttle Limit ${opts.limit} °C`}</text>`;
   lines.forEach(([data, c, fill], k) => {
     if (!data.length) return;
     const n = opts.n || data.length, off = n - data.length;

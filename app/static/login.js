@@ -41,12 +41,12 @@ function after(stage) {
 // ---------- six code boxes ----------
 function otpBoxes(sel, onFull) {
   const box = $(sel);
-  box.innerHTML = `${'<input inputmode="numeric" maxlength="1" autocomplete="one-time-code">'.repeat(3)}<i></i>${'<input inputmode="numeric" maxlength="1">'.repeat(3)}`;
+  box.innerHTML = `${'<input inputmode="numeric" autocomplete="one-time-code">'}${'<input inputmode="numeric" autocomplete="off">'.repeat(2)}<i></i>${'<input inputmode="numeric" autocomplete="off">'.repeat(3)}`;
   const ins = $$("input", box);
   ins.forEach((inp, i) => {
-    inp.addEventListener("input", () => { inp.value = inp.value.replace(/\D/g, "").slice(-1); if (inp.value && ins[i + 1]) ins[i + 1].focus(); if (ins.every(x => x.value)) onFull(); });
+    inp.addEventListener("input", () => { const d = inp.value.replace(/\D/g, ""); if (d.length > 1) { const at = d.length >= ins.length ? 0 : i; [...d.slice(0, ins.length - at)].forEach((c, j) => (ins[at + j].value = c)); (ins[Math.min(at + d.length, ins.length - 1)]).focus(); } else { inp.value = d; if (d && ins[i + 1]) ins[i + 1].focus(); } if (ins.every(x => x.value)) onFull(); });
     inp.addEventListener("keydown", e => { if (e.key === "Backspace" && !inp.value && ins[i - 1]) ins[i - 1].focus(); });
-    inp.addEventListener("paste", e => { e.preventDefault(); const d = (e.clipboardData.getData("text") || "").replace(/\D/g, "").slice(0, 6); [...d].forEach((c, j) => (ins[j].value = c)); (ins[d.length] || ins[5]).focus(); if (d.length === 6) onFull(); });
+    inp.addEventListener("paste", e => { e.preventDefault(); const d = (e.clipboardData.getData("text") || "").replace(/\D/g, "").slice(0, 6); ins.forEach((x, j) => (x.value = d[j] || "")); ins[Math.min(d.length, ins.length - 1)].focus(); if (d.length === 6) onFull(); });
   });
 }
 const otpVal = sel => $$(`${sel} input`).map(i => i.value).join("");
