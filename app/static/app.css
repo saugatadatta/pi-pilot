@@ -948,8 +948,10 @@ table:not(#procTable):not([data-nosort]) thead th:not(.acts):not(:empty):hover {
 #perfBody dl.ledger dd { min-width: 0; overflow-wrap: anywhere; padding: 6px 0; }
 
 /* Containers: image update badge beside the name */
-.ibadge { display: inline-block; margin-left: 8px; padding: 1px 6px; font-size: 11px; font-weight: 600; line-height: 16px; vertical-align: 1px; border: 1px solid currentColor; }
-.ibadge.ok { color: var(--ok); background: var(--ok-soft); }
-.ibadge.warn { color: var(--warn); background: var(--warn-soft); }
-.ibadge.off { color: var(--muted); background: transparent; font-weight: 500; }
+.ibadge { display: inline-block; width: 14px; height: 14px; margin-left: 6px; vertical-align: -2px; border-radius: 50%; cursor: default; }
+.ibadge svg { display: block; width: 14px; height: 14px; }
+.ibadge.ok { color: var(--ok); }
+.ibadge.warn { color: var(--warn); }
+.ibadge.off { color: var(--muted); }
 .dnets td.n, .dnets th.n { white-space: nowrap; }
+.ibadge[data-tip] { text-decoration: none; cursor: default; }

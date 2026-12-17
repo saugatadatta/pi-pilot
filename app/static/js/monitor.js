@@ -411,7 +411,13 @@ function updState(c) {
   if (u.state === "unknown") return ["unknown", "Can't Check", "off", u.why];
   return null;
 }
-const updBadge = c => { const u = updState(c); return u ? `<span class="ibadge ${u[2]}" data-tip="${esc(u[3])}">${u[1]}</span>` : ""; };
+// Small round marks: green tick, amber "!" (update), grey "?" (can't check). The words are in the tip.
+const UPD_MARK = {
+  ok: `<path d="M4.6 8.3l2.2 2.2 4.6-4.8" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>`,
+  warn: `<path d="M8 4.2v4.6" stroke="#fff" stroke-width="2" stroke-linecap="round"/><circle cx="8" cy="11.7" r="1.15" fill="#fff"/>`,
+  off: `<path d="M6.1 6.3a1.95 1.95 0 1 1 2.7 1.8c-.5.2-.8.6-.8 1.1v.3" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="11.9" r="1" fill="#fff"/>`,
+};
+const updBadge = c => { const u = updState(c); return u ? `<span class="ibadge ${u[2]}" role="img" aria-label="${u[1]}" data-tip="${esc(u[1] + ": " + u[3])}"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="currentColor"/>${UPD_MARK[u[2]]}</svg></span>` : ""; };
 function ctLive(c) {
   const cg = "c:" + c.id, ps = PR.list.filter(p => p.cg === cg);
   return { cpu: sumk(ps, "cpu"), mem: sumk(ps, "mem"), net: netOf(cg) };
