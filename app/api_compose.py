@@ -297,6 +297,17 @@ def explain(text, i, name):
                    why="Docker would create it owned by root, and many images can't write to a root-owned folder. Create it first so it belongs to your user."
                        + (" Its parent folder needs admin rights, so Pi Pilot creates it with sudo and then hands it to your user." if i.get("sudo") else ""),
                    fix={"type": "mkdir", "path": i["path"], "label": "Create The Folder"})
+    elif c == "file_missing":
+        ln = first_line(text, i["path"].lstrip("./") if i.get("local") else i["path"])
+        where = f"the deployment's folder ({i.get('dir')}), which only holds the compose file" if i.get("local") else "this server"
+        out.update(line=ln, title=f"File {i['path']} isn't there",
+                   why=f"It's looked for in {where}. Docker would create a folder with that name instead, and {svc} would likely fail. "
+                       "Put the file on the server first and use its full path.")
+    elif c == "dir_needed":
+        out.update(line=first_line(text, i["path"]), title=f"Folder {i['path']} must exist first",
+                   why="This mount is written in the long form, which doesn't create missing folders: Docker would refuse to start "
+                       f"{svc}. Create it first." + (" Its parent needs admin rights, so Pi Pilot creates it with sudo and hands it to your user." if i.get("sudo") else ""),
+                   fix={"type": "mkdir", "path": i["path"], "label": "Create The Folder"})
     elif c == "save":
         out.update(title="Pi Pilot can't save the file there", why=f"{i['path']} isn't writable by the user Pi Pilot signs in as, so the file can't be written.")
     elif c == "img_missing":
@@ -319,12 +330,12 @@ def explain(text, i, name):
 
 PASSED = [("docker", "Docker Compose file check"), ("port", "Ports free on the server"), ("cname", "Container names free"),
           ("net", "Networks: drivers, bridge names and subnets free"), ("ip", "Fixed addresses valid and free"),
-          ("vol", "Volumes: no clash"), ("dir", "Folders exist"), ("env", "Variables set"), ("img", "Image tags on the registry")]
+          ("vol", "Volumes: no clash"), ("dir", "Folders and files exist"), ("env", "Variables set"), ("img", "Image tags on the registry")]
 GROUP = {"port": "port", "port_dup": "port", "cname": "cname", "net_missing": "net", "net_shared": "net", "vol_missing": "vol", "vol_shared": "vol",
          **{k: "net" for k in ("net_driver", "net_swarm", "net_ifname_bad", "net_ifname_used", "net_subnet_bad", "net_subnet_host", "net_gateway",
                                "net_range", "net_overlap", "net_route", "net_twin", "net_changed")},
          **{k: "ip" for k in ("ip_bad", "ip_scale", "ip_v6", "ip_nosubnet", "ip_outside", "ip_reserved", "ip_dup", "ip_taken", "ip_in_range")},
-         "dollar": "env",
+         "dollar": "env", "file_missing": "dir", "dir_needed": "dir",
          "dir": "dir", "env": "env", "img_missing": "img", "img_unknown": "img"}
 
 
@@ -451,7 +462,10 @@ def register(app):
             if any(path == x or path.startswith(x + "/") for x in SYSTEM_DIRS):
                 raise HTTPError(409, f"Pi Pilot won't create folders inside {path.split('/')[1] and '/' + path.split('/')[1]}: pick a folder for data, like /data or /srv")
             who = (await host.run("printf '%s:%s' \"$(id -un)\" \"$(id -gn)\"", timeout=10)).out.strip()
-            rs = await host.run(f"install -d -o {q(who.split(':')[0])} -g {q(who.split(':')[-1])} -m 755 {q(path)}", sudo=True, timeout=20)
+            u, g = who.split(":")[0], who.split(":")[-1]
+            # every level that doesn't exist yet is created and handed to the user, not just the last one
+            rs = await host.run(f"p={q(path)}; set --; while [ ! -d \"$p\" ]; do set -- \"$p\" \"$@\"; p=$(dirname \"$p\"); done; "
+                                f"for x; do install -d -o {q(u)} -g {q(g)} -m 755 \"$x\" || exit 1; done", sudo=True, timeout=20)
             if rs.rc != 0:
                 raise HTTPError(409, f"Couldn't create {path}: {(rs.err or rs.out).strip()[:200] or 'sudo was refused'}")
             return json_response({"ok": True, "sudo": True})
@@ -573,12 +587,14 @@ async def do_deploy(job, name, yml, env, p, opts):
         home = (await host.run("printf %s \"$HOME\"", timeout=10)).out.strip() or "~"
         d, fname, labels = f"{home}/pi-pilot/stacks/{name}", "docker-compose.yml", True
     sv = await remote({"do": "save", "name": name, "dir": d, "file": fname, "yaml": yml, "env": env,
-                       "labels": chk["summary"] if labels else None}, timeout=40)
+                       "labels": chk["summary"] if labels else None, "rel_dirs": (chk.get("summary") or {}).get("rel_dirs")}, timeout=40)
     if sv.get("error"):
         raise RuntimeError(sv["error"])
     job.log(f"Wrote {sv['path']}")
     if sv.get("kept"):
         job.log(f"Kept the previous file as {sv['kept']}")
+    for m in sv.get("made") or []:
+        job.log(f"Created folder {m} (owned by the signed-in user)")
     if sv.get("env"):
         job.log(f"Wrote .env ({len(env)} variable{'s' if len(env) != 1 else ''})")
     files = [posixpath.join(d, fname)] + ([posixpath.join(d, OVERRIDE)] if labels else []) + ([f for f in p["files"][1:]] if p else [])
@@ -596,12 +612,29 @@ async def do_deploy(job, name, yml, env, p, opts):
     def on_up(ln):
         if st["step"] < 4 and re.search(r"\bContainer\b", ln):
             step(4)
+    async def put_back():
+        """A failed redeploy: the previous file and .env go back, and the previous version is started again."""
+        if not (p and sv.get("kept")):
+            return ""
+        job.log("Putting the previous version back")
+        rb = await remote({"do": "restore", "dir": d, "file": fname, "kept": sv["kept"], "kept_env": sv.get("kept_env"),
+                           "had_env": sv.get("had_env")}, timeout=30)
+        if rb.get("error"):
+            return f" Putting the previous version back failed: {rb['error']}."
+        c2, t2 = await stream_cmd(job, base + " up -d", timeout=600)
+        if c2 != 0:
+            return " Putting the previous version back failed too: " + _plain_fail(t2)
+        job.log("The previous version is running again")
+        return " The previous version was put back and started again. Your changes are still in the editor."
+
     code, tail = await stream_cmd(job, base + " up -d" + (" --remove-orphans" if opts["orphans"] else ""), on_up)
     if code != 0:
         msg = _plain_fail(tail)
         if not p:
             await stream_cmd(job, base + " down", timeout=120)
             msg += " Nothing is left running: the containers that started were removed again. The file is kept."
+        else:
+            msg += await put_back()
         raise RuntimeError(msg)
     if st["step"] < 4:
         step(4)
@@ -667,6 +700,8 @@ async def do_deploy(job, name, yml, env, p, opts):
             if not p:
                 await stream_cmd(job, base + " down", timeout=120)
                 msg += " Nothing is left running: the containers that started were removed again. The file is kept."
+            else:
+                msg += await put_back()
             raise RuntimeError(msg)
         now_txt = [f"{x.get('Name')} {'finished (exit 0)' if x in done else x.get('State')}{' · ' + x['Health'] if x.get('Health') else ''}" for x in rows]
         if now_txt != shown:
@@ -678,12 +713,19 @@ async def do_deploy(job, name, yml, env, p, opts):
             steady = steady or time.time()
             if time.time() - steady >= 10:
                 up = len(rows) - len(done)
-                job.log((f"All {up} running for 10 s" if up > 1 else "Running for 10 s" if up else "Nothing left running")
-                        + (f", {len(done)} ran and finished" if done else ""))
+                fin = len(done)
+                job.log((f"All {up} running for 10 s" if up > 1 else "Running for 10 s" if up else "")
+                        + (f"{', ' if up else ''}{fin} ran once and finished (exit 0)" if fin else ""))
                 break
         else:
             steady = None
         if time.time() > deadline:
-            raise RuntimeError("Still starting after 2½ minutes: " + ", ".join(x.get("Service", "") for x in waiting))
+            msg = "Still starting after 2½ minutes: " + ", ".join(x.get("Service", "") for x in waiting) + "."
+            if not p:
+                await stream_cmd(job, base + " down", timeout=120)
+                msg += " Nothing is left running: the containers that started were removed again. The file is kept."
+            else:
+                msg += await put_back()
+            raise RuntimeError(msg)
         await asyncio.sleep(3)
-    return {"took": round(time.time() - t0), "dir": d, "running": len(rows)}
+    return {"took": round(time.time() - t0), "dir": d, "running": up, "finished": fin}

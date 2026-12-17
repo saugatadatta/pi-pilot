@@ -585,7 +585,7 @@ function renderPull(its, info) {
     if (i.stage === "check") return "Checking registry";
     if (i.stage === "same") return `Up To Date<small>no download</small>`;
     if (i.stage === "dl") return `${fmt.bytes(i.dl)} / ${fmt.bytes(i.total)}<small>${fmt.rate(i.speed)} · downloading</small>`;
-    if (i.stage === "ex") return `${fmt.bytes(i.ex)} / ${fmt.bytes(i.total)}<small>${fmt.rate(i.speed)} · writing to disk</small>`;
+    if (i.stage === "ex") return i.ex ? `${fmt.bytes(i.ex)} / ${fmt.bytes(i.total)}<small>${fmt.rate(i.speed)} · writing to disk</small>` : `Unpacking<small>${fmt.bytes(i.total)} downloaded · writing to disk</small>`;
     if (i.stage === "error") return `<span class="bad">Failed</span><small>${esc(i.error || "")}</small>`;
     return `<span class="ok">Downloaded</span><small>${fmt.bytes(i.total)} · newer image</small>`;
   };

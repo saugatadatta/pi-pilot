@@ -110,6 +110,9 @@ async def pull_one(job, it, items):
             it["total"] = sum(x["total"] for x in layers.values())
             it["dl"] = sum(x["dl"] for x in layers.values())
             it["ex"] = sum(x["ex"] for x in layers.values())
+            # everything is downloaded: Docker is unpacking now (newer Docker may not report its progress, or may queue it)
+            if it["stage"] == "dl" and it["total"] and it["dl"] >= it["total"] and all(x["total"] and x["dl"] >= x["total"] for x in layers.values()):
+                it["stage"] = "ex"
             now = time.monotonic()
             if now - last_t >= 0.5:
                 moved = (it["ex"] if it["stage"] == "ex" else it["dl"])

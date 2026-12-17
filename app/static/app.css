@@ -883,7 +883,7 @@ body.loginpage { display: grid; place-items: center; min-height: 100vh; grid-tem
 body.framed .rail .brand, body.framed .rail-foot, body.framed .devsel { display: none !important; }
 
 /* ---------- read-only users: the server refuses changes; the page doesn't offer them ---------- */
-body.ro #cpDeploy, body.ro #termBtn, body.ro .term, body.ro [data-act], body.ro .bulk,
+body.ro #cpDeploy, body.ro #cpJobs, body.ro #termBtn, body.ro .term, body.ro [data-act], body.ro .bulk,
 body.ro #hRun, body.ro #btnPrio, body.ro #btnEnd, body.ro #btnPull, body.ro #btnPrune, body.ro #btnLatency, body.ro #btnSpeed,
 body.ro #fwBtns, body.ro #btnInstall, body.ro #btnNewTask, body.ro #btnScan, body.ro #btnDiskTest, body.ro #btnMove,
 body.ro #btnBackup, body.ro #btnAddKey, body.ro #btnEeprom, body.ro #ocRestore, body.ro #ocApply, body.ro #ocHeroBtns,
@@ -1386,3 +1386,17 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
 .cp-pull .pull-row { padding: 9px 14px; border-top: 0; border-bottom: 1px solid var(--rowline); }
 .cp-pull .pull-row:last-child { border-bottom: 0; }
 @media (max-width: 700px) { .cp-pull .pull-row { grid-template-columns: minmax(0, 1fr) 120px; gap: 6px 12px; } .cp-pull .pull-row .pbar { grid-column: 1 / -1; grid-row: 2; } }
+
+/* a deploy still running in the background: reopen its live view */
+.cp-jobs { gap: 6px; min-width: 0; padding: 0 9px; }
+.cp-jobs b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.cp-jobs .cp-spin { width: 13px; height: 13px; }
+.cp-jobs .ico { width: 14px; height: 14px; color: var(--ok); }
+.cp-jobs.bad .ico { color: var(--warn); }
+
+/* notification drawer: Mark All Read and Clear Read as icon buttons the size of Close */
+.iconbtn.nbtn { width: 32px; height: 32px; color: var(--text); border-color: var(--border-2); }
+.iconbtn.nbtn .ico { width: 16px; height: 16px; stroke-width: 2.2; }
+.iconbtn.nbtn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+.iconbtn.nbtn.danger:hover:not(:disabled) { color: var(--bad); border-color: var(--bad); }
+.drawer .ph .btns { flex: none; flex-wrap: nowrap; }

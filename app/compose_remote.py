@@ -239,7 +239,8 @@ def _net_checks(cfg, name, cts, issues):
     import ipaddress as _ip
     mine_ct = {c["name"] for c in cts if c["project"] == name}
     nets = _net_info()
-    routes = _host_routes()
+    bridges = {x.get("ifname") for x in nets.values() if x.get("ifname")}
+    routes = [(i, n) for i, n in _host_routes() if i not in bridges]      # Docker's own bridges, custom names included
     rc, out, _ = _run(["docker", "info", "--format", "{{json .Plugins.Network}}|{{.Swarm.LocalNodeState}}"], 30)
     plug, _, swarm = out.strip().partition("|")
     try:
@@ -255,7 +256,7 @@ def _net_checks(cfg, name, cts, issues):
         if n.get("external"):
             ex = nets.get(real) or {}
             want[key] = {"real": real, "subnets": [], "gateways": ex.get("gateways", []), "ranges": [], "ipv6": ex.get("ipv6", False),
-                         "user": True, "held": ex.get("held", {}), "external": True}
+                         "user": True, "held": ex.get("held", {}), "external": True, "missing": real not in nets}
             for sn in ex.get("subnets", []):
                 try:
                     want[key]["subnets"].append(_ip.ip_network(sn, strict=False))
@@ -355,6 +356,8 @@ def _net_checks(cfg, name, cts, issues):
                 if not ipv:
                     continue
                 w = want.get(key) or {"real": key, "subnets": [], "gateways": [], "ranges": [], "ipv6": False, "user": False, "held": {}, "external": False}
+                if w.get("missing"):
+                    continue          # "network doesn't exist" already says it all
                 base = {"svc": svn, "net": key, "ip": ipv}
                 try:
                     a = _ip.ip_address(ipv)
@@ -483,22 +486,46 @@ def act_check(a):
                     issues.append({"code": "vol_missing", "kind": "bad", "vol": key, "real": real})
             elif v.get("name") and real in vols and not mine(vols[real]):
                 issues.append({"code": "vol_shared", "kind": "warn", "vol": key, "real": real})
-        # folders on the server
+        # folders and files on the server
         sdir = a.get("dir") or _os.path.join(STACKS, name)
-        done = set()
+        done, rel_dirs = set(), []
         for sn, s in services.items():
             for m in s.get("volumes") or []:
                 if m.get("type") != "bind":
                     continue
-                src = m.get("source") or ""
-                if not src.startswith("/") or src.startswith(tmp) or src.startswith(sdir) or src in done:
+                src = (m.get("source") or "").rstrip("/") or "/"
+                if not src.startswith("/") or src in done:
                     continue
                 done.add(src)
-                if not _os.path.exists(src):
-                    up = src
-                    while up and not _os.path.exists(up):
-                        up = _os.path.dirname(up)
-                    issues.append({"code": "dir", "kind": "warn", "svc": sn, "path": src, "sudo": not _os.access(up or "/", _os.W_OK)})
+                filey = bool(_re.search(r"\.[A-Za-z0-9]{1,6}$", _os.path.basename(src)))
+                makes = m.get("bind") == {} or bool((m.get("bind") or {}).get("create_host_path"))
+                local = None
+                for root in (tmp, pdir, sdir):
+                    root = (root or "").rstrip("/")
+                    if root and (src == root or src.startswith(root + "/")):
+                        local = _os.path.relpath(src, root)
+                        break
+                if local is not None:
+                    # ./something: lives in the deployment's own folder, which Pi Pilot writes
+                    if local == "." or _os.path.exists(_os.path.join(sdir, local)):
+                        continue
+                    if filey:
+                        issues.append({"code": "file_missing", "kind": "warn", "svc": sn, "path": "./" + local, "local": True, "dir": sdir})
+                    else:
+                        rel_dirs.append(local)
+                    continue
+                if _os.path.exists(src):
+                    continue
+                up = src
+                while up and not _os.path.exists(up):
+                    up = _os.path.dirname(up)
+                sudo = not _os.access(up or "/", _os.W_OK)
+                if filey:
+                    issues.append({"code": "file_missing", "kind": "warn", "svc": sn, "path": src, "local": False})
+                elif not makes:
+                    issues.append({"code": "dir_needed", "kind": "bad", "svc": sn, "path": src, "sudo": sudo})
+                else:
+                    issues.append({"code": "dir", "kind": "warn", "svc": sn, "path": src, "sudo": sudo})
         # where the file goes
         if mode == "new":
             base = STACKS
@@ -531,7 +558,7 @@ def act_check(a):
                    "svc_names": list(services), "net_keys": [k for k, n in (cfg.get("networks") or {}).items() if not n.get("external")],
                    "vol_keys": [k for k, v in (cfg.get("volumes") or {}).items() if not v.get("external")],
                    "images": sorted({(s.get("image") or "").strip() for s in services.values() if s.get("image") and not s.get("build")}),
-                   "img_svcs": {}}
+                   "img_svcs": {}, "rel_dirs": sorted(set(rel_dirs))}
         for sn, sv in services.items():
             if sv.get("image") and not sv.get("build"):
                 summary["img_svcs"].setdefault(sv["image"].strip(), []).append(sn)
@@ -553,12 +580,19 @@ def act_save(a):
     d, fname, yml, env = a["dir"], a["file"], a["yaml"], a.get("env")
     _os.makedirs(d, exist_ok=True)
     path = _os.path.join(d, fname)
-    kept = None
+    kept = kept_env = None
+    ep0 = _os.path.join(d, ".env")
+    had_env = _os.path.exists(ep0)
     if _os.path.exists(path):
         bdir = _os.path.join(d, ".pp-backup")
         _os.makedirs(bdir, exist_ok=True)
-        kept = _os.path.join(bdir, "%s.%s" % (fname, _time.strftime("%Y%m%d-%H%M%S")))
+        stamp = _time.strftime("%Y%m%d-%H%M%S")
+        kept = _os.path.join(bdir, "%s.%s" % (fname, stamp))
         _shutil.copy2(path, kept)
+        if had_env:
+            kept_env = _os.path.join(bdir, ".env.%s" % stamp)
+            _shutil.copy2(ep0, kept_env)
+            _os.chmod(kept_env, 0o600)
     with open(path + ".pp-new", "w", encoding="utf-8") as f:
         f.write(yml if yml.endswith("\n") else yml + "\n")
     _os.replace(path + ".pp-new", path)
@@ -579,7 +613,37 @@ def act_save(a):
         if s.get("vol_keys"):
             lines += ["volumes:"] + ["  %s:\n    labels:\n      %s: %s" % (_json.dumps(n), LABEL, _json.dumps(a["name"])) for n in s["vol_keys"]]
         open(_os.path.join(d, OVERRIDE), "w", encoding="utf-8").write("\n".join(lines) + "\n")
-    return {"path": path, "kept": kept, "env": wrote_env}
+    made = []
+    root = _os.path.realpath(d)
+    for rel in a.get("rel_dirs") or []:
+        p = _os.path.realpath(_os.path.join(d, rel))
+        if p.startswith(root + _os.sep) and not _os.path.exists(p):
+            _os.makedirs(p, exist_ok=True)
+            made.append("./" + _os.path.relpath(p, root))
+    return {"path": path, "kept": kept, "env": wrote_env, "kept_env": kept_env, "had_env": had_env, "made": made}
+
+
+def act_restore(a):
+    """Put back the file (and .env) a failed redeploy replaced."""
+    d, fname = a["dir"], a["file"]
+    bdir = _os.path.realpath(_os.path.join(d, ".pp-backup"))
+    for k in ("kept", "kept_env"):
+        if a.get(k) and _os.path.dirname(_os.path.realpath(a[k])) != bdir:
+            return {"error": "backup isn't in the deployment's folder"}
+    try:
+        path = _os.path.join(d, fname)
+        _shutil.copy2(a["kept"], path + ".pp-new")
+        _os.replace(path + ".pp-new", path)
+        ep = _os.path.join(d, ".env")
+        if a.get("kept_env"):
+            _shutil.copy2(a["kept_env"], ep + ".pp-new")
+            _os.chmod(ep + ".pp-new", 0o600)
+            _os.replace(ep + ".pp-new", ep)
+        elif not a.get("had_env") and _os.path.exists(ep):
+            _os.remove(ep)
+        return {"ok": True}
+    except OSError as e:
+        return {"error": str(e.strerror or e)}
 
 
 def act_mkdir(a):
@@ -593,5 +657,5 @@ def act_mkdir(a):
 
 if __name__ == "__main__":
     req = _json.loads(_sys.argv[1])
-    fn = {"read": act_read, "check": act_check, "save": act_save, "mkdir": act_mkdir}[req["do"]]
+    fn = {"read": act_read, "check": act_check, "save": act_save, "mkdir": act_mkdir, "restore": act_restore}[req["do"]]
     print(_json.dumps(fn(req)))

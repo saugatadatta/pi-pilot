@@ -282,7 +282,7 @@ function cpPull(its, step) {
     if (i.stage === "same") return `Up To Date<small>no download</small>`;
     if (i.stage === "local") return `On This Server<small>not on a registry</small>`;
     if (i.stage === "dl") return `${fmt.bytes(i.dl)} / ${fmt.bytes(i.total)}<small>${fmt.rate(i.speed)} · downloading</small>`;
-    if (i.stage === "ex") return `${fmt.bytes(i.ex)} / ${fmt.bytes(i.total)}<small>${fmt.rate(i.speed)} · writing to disk</small>`;
+    if (i.stage === "ex") return i.ex ? `${fmt.bytes(i.ex)} / ${fmt.bytes(i.total)}<small>${fmt.rate(i.speed)} · writing to disk</small>` : `Unpacking<small>${fmt.bytes(i.total)} downloaded · writing to disk</small>`;
     if (i.stage === "error") return `<span class="bad">Failed</span><small>${esc(i.error || "")}</small>`;
     return `<span class="ok">Downloaded</span><small>${i.total ? fmt.bytes(i.total) + " · " : ""}newer image</small>`;
   };
@@ -297,6 +297,14 @@ async function cpDeploy() {
   try { r = await api("/api/compose/deploy", body); }
   catch (e) { $("#cpGo").disabled = false; toast(e.message, "bad"); return; }
   if (!edit) tagIndex(name);
+  cpShowJob(r.job, name, edit);
+  cpJobsRefresh();
+}
+// the live view of a deploy: right after Deploy, or reopened later from the "Deploying …" button
+function cpShowJob(job, name, edit) {
+  try { CP.es?.close(); } catch { /* already closed */ }
+  CP.mode = edit ? "edit" : "new"; CP.job = job;
+  $("#cpScrim").classList.add("on");
   CP.running = true; cpSide(false);
   $("#cpForm").hidden = true; $("#cpCheck").hidden = true; $("#cpRun").hidden = false; $("#cpResult").hidden = true; $("#cpLog").innerHTML = ""; $("#cpPull").hidden = true; $("#cpPull").innerHTML = "";
   $("#cpTitle").textContent = `${edit ? "Redeploying" : "Deploying"} ${name}`;
@@ -305,8 +313,8 @@ async function cpDeploy() {
   cpBar(0); $("#cpNow").textContent = "Checking the file…";
   const NOW = ["Checking the file", "Saving the file to the server", "Pulling images", "Creating networks and volumes", "Starting containers", "Waiting until everything stays running"];
   let last = 0, skipped = [];
-  CP.es = followJob(r.job, {
-    info: d => { (d.lines || []).forEach(cpLog); if (d.progress?.step != null) { last = d.progress.step; cpBar(last, false, d.progress.skipped || []); if (d.progress.items) cpPull(d.progress.items, last); } },
+  CP.es = followJob(job, {
+    info: d => { $("#cpLog").innerHTML = ""; (d.lines || []).forEach(cpLog); if (d.progress?.step != null) { last = d.progress.step; cpBar(last, false, d.progress.skipped || []); if (d.progress.items) cpPull(d.progress.items, last); } },
     line: cpLog,
     progress: p => { last = p.step ?? last; skipped = p.skipped || []; cpBar(last, false, skipped); $("#cpNow").textContent = NOW[last] + "…"; if (p.items) cpPull(p.items, last); },
     done: d => {
@@ -317,7 +325,7 @@ async function cpDeploy() {
         $("#cpTitle").textContent = `${name} ${edit ? "Redeployed" : "Deployed"}`; $("#cpSub").textContent = took != null ? `Finished on ${HOSTNAME()} in ${took} s.` : "Finished.";
         $("#cpNow").textContent = `${name} is running`;
         $("#cpResult").className = "cp-result ok";
-        $("#cpResult").innerHTML = `${ico("check")}<div><b>${edit ? "Redeployed" : "Deployed"}${d.result?.running ? `: ${d.result.running} container${d.result.running > 1 ? "s" : ""} running` : ""}</b><span>${skipped.includes(5) ? "Wait Until Running was off, so only the start was checked. " : ""}Everything it made carries the ${esc(name)} tag.</span></div>`;
+        $("#cpResult").innerHTML = `${ico("check")}<div><b>${edit ? "Redeployed" : "Deployed"}${d.result?.running ? `: ${d.result.running} container${d.result.running > 1 ? "s" : ""} running` : ""}${d.result?.finished ? `${d.result.running ? "," : ":"} ${d.result.finished} ran once and finished` : ""}</b><span>${skipped.includes(5) ? "Wait Until Running was off, so only the start was checked. " : ""}Everything it made carries the ${esc(name)} tag.</span></div>`;
         $("#cpGo").textContent = "Show Its Containers";
         $("#cpGo").onclick = () => { $("#cpScrim").classList.remove("on"); CT.stack = name; filterChip(); renderCts(); };
       } else {
@@ -334,3 +342,43 @@ async function cpDeploy() {
     lost: () => { CP.running = false; $("#cpNow").textContent = "Lost touch with the deploy: it may still be running. Check Containers in a moment."; $("#cpCancel").textContent = "Close"; },
   });
 }
+
+// ---------- deploys still running (or just finished) can be reopened ----------
+// Shows only deploys still running, plus failed ones you haven't opened yet. A deploy that finishes while you're
+// on this page says so in a short message; a successful one then leaves the button.
+const CP_SEEN = new Set(JSON.parse(sessionStorage.getItem("cp-seen") || "[]"));
+const cpSeen = id => { CP_SEEN.add(id); sessionStorage.setItem("cp-seen", JSON.stringify([...CP_SEEN].slice(-50))); };
+let CP_WAS = new Set();
+async function cpJobsRefresh() {
+  const b = $("#cpJobs");
+  if (!b || document.body.classList.contains("ro")) return;
+  let all = [];
+  try { all = ((await api("/api/jobs")).jobs || []).filter(j => j.kind === "compose"); }
+  catch { return; }
+  for (const j of all) if (j.state !== "running" && CP_WAS.has(j.id)) {
+    const nm = j.meta?.name || j.title;
+    toast(j.state === "ok" ? `${nm} ${j.meta?.mode === "edit" ? "redeployed" : "deployed"}` : `${nm} didn't ${j.meta?.mode === "edit" ? "redeploy" : "start"}: open it from the button beside Deploy`, j.state === "ok" ? "ok" : "bad");
+    if (j.state === "ok") cpSeen(j.id);
+  }
+  CP_WAS = new Set(all.filter(j => j.state === "running").map(j => j.id));
+  const jobs = all.filter(j => j.state === "running" || (j.state !== "ok" && !CP_SEEN.has(j.id) && Date.now() / 1000 - (j.ended || 0) < 3600));
+  CP.jobs = jobs;
+  if (!jobs.length) { b.hidden = true; if (menu.classList.contains("on") && menu.dataset.for === "cpJobs") closeMenu(); return; }
+  b.hidden = false;
+  const run = jobs.filter(j => j.state === "running");
+  b.classList.toggle("running", !!run.length); b.classList.toggle("bad", !run.length);
+  b.innerHTML = run.length ? `<i class="cp-spin"></i><b>${run.length}</b>` : `${ico("alert")}<b>${jobs.length}</b>`;
+  const line = j => `${j.meta?.name || j.title}: ${j.state === "running" ? CP_STEPS[j.progress?.step ?? 0] : "didn't start"}`;
+  b.dataset.tip = jobs.map(line).join(" · ");
+  b.setAttribute("aria-label", run.length ? `${run.length} deploy${run.length > 1 ? "s" : ""} running` : "Deploys that failed");
+}
+$("#cpJobs")?.addEventListener("click", e => {
+  const jobs = CP.jobs || [];
+  const show = j => { if (j.state !== "running") { cpSeen(j.id); setTimeout(cpJobsRefresh, 0); } cpShowJob(j.id, j.meta?.name || "", j.meta?.mode === "edit"); };
+  if (jobs.length === 1) return show(jobs[0]);
+  const html = jobs.map((j, k) => `<button data-v="${k}">${esc(j.meta?.name || j.title)}<kbd>${j.state === "running" ? esc(CP_STEPS[j.progress?.step ?? 0] || "Running") : "Failed"}</kbd></button>`).join("");
+  menuAt(e.currentTarget, html, v => show(jobs[+v]));
+  menu.dataset.for = "cpJobs";
+});
+cpJobsRefresh();
+setInterval(() => { if (!document.hidden) cpJobsRefresh(); }, 5000);
