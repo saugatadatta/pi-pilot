@@ -322,7 +322,9 @@ def run_one(it, self_id, detached, base):
         if "@" in ref or ref.startswith("sha256:"):
             step(ct, "Pinned to one digest: nothing newer to fetch", "muted")
             return dict(res, res="skipped")
-        if not digests(old_img):
+        # A local build has no registry digest. But with Docker's containerd image store, an image that was pulled
+        # also loses its digest once a newer download takes its tag, so only call it local when the tag has none either.
+        if not digests(old_img) and not digests(image(ref)):
             step(ct, "Built on this server, not pulled from a registry", "muted")
             return dict(res, res="skipped")
         dg, err = lookup(ref)  # noqa: F821  (from imgcheck.py, sent ahead of this file)
@@ -337,6 +339,9 @@ def run_one(it, self_id, detached, base):
             new_img = tag_img
             res["to"] = label(new_img, ref)
             res["new_id"] = new_img["Id"]
+            if res.get("self"):
+                step(ct, "The newer image is downloaded: Pi Pilot replaces itself in a separate run that carries on while it restarts")
+                return dict(res, res="waiting")
             if it["mode"] == "download" or c["State"].get("Status") != "running":
                 step(ct, f"The newer {ref} is already downloaded and waiting", "muted")
                 return dict(res, res="waiting")
@@ -355,6 +360,9 @@ def run_one(it, self_id, detached, base):
         res["to"] = label(new_img, ref)
         res["new_id"] = new_img["Id"]
         clean_downloads(ct, ref, {new_img["Id"], c["Image"]}, it.get("prev") or ())
+        if res.get("self"):
+            step(ct, "Pi Pilot replaces itself in a separate run that carries on while it restarts")
+            return dict(res, res="downloaded")
         if it["mode"] == "download":
             step(ct, "Waiting for you to redeploy: Download Only is set", "muted")
             return dict(res, res="downloaded")

@@ -269,6 +269,9 @@ async def check_pending():
         entry = {"t": p["t"], "ct": p["ct"], "res": "failed", "from": "", "to": "", "took": 0, "why": p.get("why", ""),
                  "steps": steps + [{"s": 0, "m": "Lost track of Pi Pilot's own update: it left no result", "k": "bad"}]}
     entry["ref"] = (res or {}).get("ref")
+    if entry["res"] in ("skipped", "current", "waiting"):
+        entry["res"] = "failed"      # it was started to replace Pi Pilot; anything short of that is worth a look
+        entry["steps"].append({"s": entry["took"], "m": "Pi Pilot wasn't replaced", "k": "bad"})
     store.put("au_pending", {})
     await host.run(f"rm -f {q(p['base'] + '.py')} {q(p['base'] + '.log')}", timeout=20)
     await _finish([entry], [], entry["why"], entry["t"], load(), checked=1)
