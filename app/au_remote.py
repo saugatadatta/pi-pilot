@@ -92,7 +92,9 @@ def nice(err):
     for mark in ("error during container init: ", "exec format error", "OCI runtime create failed: "):
         if mark in err:
             tail = err.split(mark, 1)[1] if mark.endswith(": ") else mark
-            return "The new container wouldn't start: " + tail.replace("executable file not found in $PATH", "not found in the new image").strip()[:200]
+            tail = tail.replace("executable file not found in $PATH", "not found in the new image").strip()
+            tail = tail[:-len(": unknown")] if tail.endswith(": unknown") else tail
+            return "The new container wouldn't start: " + tail[:200]
     return err[:240]
 
 
@@ -207,7 +209,7 @@ def compose_up(c, labels, base):
     cmd += ["up", "-d", "--no-deps", labels["com.docker.compose.service"]]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=600, cwd=wd if wd and os.path.isdir(wd) else None)
     if r.returncode != 0:
-        raise DockerError((r.stderr or r.stdout).strip().splitlines()[-1][:200] if (r.stderr or r.stdout).strip() else "docker compose failed")
+        raise DockerError((r.stderr or r.stdout).strip().splitlines()[-1][:600] if (r.stderr or r.stdout).strip() else "docker compose failed")
 
 
 def clone_body(c, old_img, ref):
@@ -328,6 +330,10 @@ def run_one(it, self_id, detached, base):
             step(ct, "Built on this server, not pulled from a registry", "muted")
             return dict(res, res="skipped")
         dg, err = lookup(ref)  # noqa: F821  (from imgcheck.py, sent ahead of this file)
+        if err == "Needs a login":
+            # Docker Hub answers "login" for a repository it doesn't have, so this is a private image or one built here.
+            step(ct, f"{ref} isn't a public image: it's private or built on this server, so Pi Pilot leaves it alone", "muted")
+            return dict(res, res="skipped")
         if err:
             step(ct, f"Couldn't check {ref}: {err}. Tries again at the next check.", "bad")
             return res
@@ -383,6 +389,8 @@ def run_one(it, self_id, detached, base):
                 except DockerError:
                     step(ct, "Kept the old image: something else still uses it", "muted")
                 clean_downloads(ct, ref, {new_img["Id"]}, it.get("prev") or ())
+            else:
+                step(ct, f"Kept the old image ({res['from']}): Remove The Old Image is off", "muted")
             return dict(res, res="updated")
         return dict(res, res="rolledback" if str(ok).startswith("rolledback:") else "failed")
     except (DockerError, OSError, subprocess.TimeoutExpired, KeyError, ValueError) as e:
