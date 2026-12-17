@@ -933,3 +933,7 @@ body.ro main .switch { pointer-events: none; opacity: .55; }
 /* every table sorts by clicking a heading (tsort.js); Processes has its own */
 table:not(#procTable):not([data-nosort]) thead th:not(.acts):not(:empty) { cursor: pointer; user-select: none; }
 table:not(#procTable):not([data-nosort]) thead th:not(.acts):not(:empty):hover { color: var(--text); }
+/* six code boxes always share their row's width, also inside a form field (a grid would otherwise grow to fit them) */
+.otp { min-width: 0; }
+.otp input { width: 0; flex: 1 1 0; }
+.field > .otp { margin-top: 0; }

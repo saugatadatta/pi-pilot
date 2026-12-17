@@ -99,7 +99,17 @@ on("recovery", async () => { location.href = "/"; });
 
 // recovery codes: copy, download, acknowledge
 const codesText = () => "Pi Pilot recovery codes for " + who + "\nEach works once.\n\n" + $$("#rcodes code").map(c => c.textContent).join("\n") + "\n";
-$("#rcCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText(codesText()); $("#rcCopy").lastChild.textContent = "Copied"; } catch { /* no clipboard */ } });
+// Copy: the clipboard API only exists on https or localhost; on a plain http home address use a hidden text box.
+async function copyText(t) {
+  try { if (window.isSecureContext && navigator.clipboard) { await navigator.clipboard.writeText(t); return true; } } catch { /* fall back */ }
+  const ta = document.createElement("textarea"); ta.value = t; ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0"; document.body.append(ta); ta.select();
+  let ok = false; try { ok = document.execCommand("copy"); } catch { /* blocked */ } ta.remove(); return ok;
+}
+$("#rcCopy").addEventListener("click", async () => {
+  const ok = await copyText(codesText()), l = $("#rcCopy").lastChild;
+  l.textContent = ok ? "Copied" : "Copy Failed: Use Download"; setTimeout(() => (l.textContent = "Copy All"), 2500);
+});
 $("#rcSave").addEventListener("click", () => {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([codesText()], { type: "text/plain" }));
   a.download = `pi-pilot-recovery-${who}.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);

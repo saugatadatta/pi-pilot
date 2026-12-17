@@ -101,7 +101,7 @@ body.signin-page { min-height: 100vh; margin: 0; display: grid; grid-template-co
 .qr svg { width: 100%; height: 100%; display: block; shape-rendering: crispEdges; }
 .flabel { display: block; margin-top: 10px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
 .flabel:first-child { margin-top: 0; }
-.secret { display: block; margin-top: 4px; padding: 7px 9px; font: 600 13px var(--mono); letter-spacing: .04em; background: var(--sunken); border: 1px solid var(--border); word-break: break-all; }
+.secret { display: block; margin-top: 4px; padding: 7px 9px; font: 600 13px var(--mono); letter-spacing: .04em; background: var(--sunken); border: 1px solid var(--border); overflow-wrap: anywhere; }
 .small { font-size: 12.5px; }
 .rcodes { display: grid; grid-template-columns: 1fr 1fr; margin: 14px 0 10px; border: 1px solid var(--border); background: var(--sunken); }
 .rcodes code { padding: 7px 12px; font: 13px var(--mono); border-bottom: 1px solid var(--rowline); }
@@ -112,7 +112,7 @@ body.signin-page { min-height: 100vh; margin: 0; display: grid; grid-template-co
 @media (max-width: 700px) {
   .sbrand, .sbox form { padding-left: 18px; padding-right: 18px; }
   .enrol { grid-template-columns: 1fr; justify-items: center; }
-  .enrol > div { width: 100%; }
+  .enrol > div:not(.qr) { width: 100%; }
   .ssteps li { font-size: 10.5px; }
 }
 
