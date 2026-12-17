@@ -167,7 +167,7 @@ async def _finish(entries, quiet, why, started, cfg, job=None, checked=0):
         if job:
             job.log(note[0])
     add_history(real)
-    names = lambda res: ", ".join(e["ct"] for e in real if e["res"] in res)  # noqa: E731
+    names = lambda res: ", ".join(e["ct"] for e in real if e["res"] in res and not e.get("self"))  # noqa: E731   (Pi Pilot's own hand-off isn't "waiting for you")
     if names(("updated",)):
         notify("ok", "Containers Updated", f"{names(('updated',))} now run{'s' if ',' not in names(('updated',)) else ''} the newest image.", "containers")
     if names(("rolledback",)):
@@ -202,6 +202,7 @@ async def _run(job, items, why, cfg):
                 job.set(done=done, total=len(items), ct=ev["ct"])
                 e = _entry(ev, steps.pop(ev["ct"], []), why)
                 e["ref"] = ev.get("ref")
+                e["self"] = bool(ev.get("self"))
                 _remember_downloads([ev])
                 if ev.get("res") in ("current", "skipped", "waiting"):
                     quiet.append(e)
