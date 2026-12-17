@@ -955,3 +955,9 @@ table:not(#procTable):not([data-nosort]) thead th:not(.acts):not(:empty):hover {
 .ibadge.off { color: var(--muted); }
 .dnets td.n, .dnets th.n { white-space: nowrap; }
 .ibadge[data-tip] { text-decoration: none; cursor: default; }
+
+/* ledgers never push their panel wider: labels keep their width, values wrap */
+dl.ledger > div { min-width: 0; }
+dl.ledger dt { flex: 0 0 auto; max-width: 50%; }
+dl.ledger dd { min-width: 0; overflow-wrap: anywhere; padding: 6px 0; }
+dl.ledger dt[data-tip] { text-decoration: none; cursor: default; }

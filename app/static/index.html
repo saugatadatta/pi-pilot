@@ -213,8 +213,13 @@
       <div class="panel"><div class="ph"><h3 id="hwBoardT">System</h3></div><div class="pb tight"><dl class="ledger" id="hwBoard"></dl></div></div>
       <div class="panel" id="hwBootPanel" data-needs="rpi-eeprom-update"><div class="ph"><h3>Bootloader Settings</h3><span class="aside">EEPROM</span></div><div class="pb tight"><dl class="ledger" id="hwBoot"></dl></div>
         <div class="pb" style="padding-top:0"><button class="btn sm" id="btnEeprom">Edit Bootloader Settings…</button></div></div>
+      <div class="panel" id="hwFwPanel" hidden><div class="ph"><h3>Firmware And Boot</h3></div><div class="pb tight"><dl class="ledger" id="hwFw"></dl></div></div>
     </div>
-    <div class="panel" id="hwDevPanel"><div class="ph"><h3>Connected Devices</h3><span class="aside">USB And Wireless</span></div>
+    <div class="split" id="hwSplit2">
+      <div class="panel" id="hwCloudPanel" hidden><div class="ph"><h3>Cloud Instance</h3><span class="aside" id="hwCloudAside"></span></div><div class="pb tight"><dl class="ledger" id="hwCloud"></dl></div></div>
+      <div class="panel" id="hwIoPanel" hidden><div class="ph"><h3>Disks And Network Cards</h3></div><div class="pb tight"><dl class="ledger" id="hwIo"></dl></div></div>
+    </div>
+    <div class="panel" id="hwDevPanel"><div class="ph"><h3>Connected Devices</h3><span class="aside" id="hwDevAside">USB And Wireless</span></div>
       <table><thead><tr><th>Device</th><th>Kind</th><th>Connection</th><th>Driver</th></tr></thead><tbody id="usbBody"></tbody></table></div>
   </section>
 

@@ -1,5 +1,6 @@
 """Device info, processes, logs, users and logins, hardware, power and settings."""
 import asyncio
+import json
 import re
 import time
 
@@ -476,10 +477,37 @@ echo '#WIFI'; basename "$(readlink -f /sys/class/net/wlan0/device/driver 2>/dev/
 echo '#BT'; ls /sys/class/bluetooth 2>/dev/null; basename "$(readlink -f /sys/class/bluetooth/hci0/device/driver 2>/dev/null)" 2>/dev/null
 echo '#MEM'; vcgencmd get_mem arm 2>/dev/null; vcgencmd get_mem gpu 2>/dev/null
 echo '#THR'; vcgencmd get_throttled 2>/dev/null
+echo '#DMI'; for f in sys_vendor product_name product_version bios_vendor bios_version bios_date board_vendor board_name chassis_asset_tag; do printf '%s=%s\n' $f "$(cat /sys/class/dmi/id/$f 2>/dev/null)"; done
+echo '#VIRT'; systemd-detect-virt 2>/dev/null
+echo '#BOOT'; [ -d /sys/firmware/efi ] && echo mode=uefi || echo mode=bios
+  sb=$(od -An -t u1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | awk '{print $NF}'); echo "secureboot=$sb"
+  [ -e /sys/class/tpm/tpm0 ] && echo "tpm=$(cat /sys/class/tpm/tpm0/tpm_version_major 2>/dev/null || echo 1)"
+echo '#DISKS'; lsblk -dbnP -o NAME,SIZE,ROTA,TRAN,TYPE,MODEL -e 1,7,11 2>/dev/null
+echo '#NICS'; for n in /sys/class/net/*; do b=${n##*/}; [ -e "$n/device" ] || continue; printf '%s|%s|%s|%s|%s\n' "$b" "$(basename "$(readlink -f $n/device/driver)" 2>/dev/null)" "$(cat $n/speed 2>/dev/null)" "$(cat $n/address 2>/dev/null)" "$(cat $n/operstate 2>/dev/null)"; done
+echo '#PCI'; command -v lspci >/dev/null && lspci -mm 2>/dev/null | head -40
+echo '#CLOUD'; v=$(cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/chassis_asset_tag 2>/dev/null | tr 'A-Z' 'a-z')
+case "$v" in
+  *microsoft*|*7783-7084-3265-9085-8269-3286-77*) python3 -c "
+import json, urllib.request
+r = urllib.request.Request('http://169.254.169.254/metadata/instance/compute?api-version=2021-02-01', headers={'Metadata': 'true'})
+d = json.load(urllib.request.urlopen(r, timeout=2))
+od = (d.get('storageProfile') or {}).get('osDisk') or {}
+print(json.dumps({'provider': 'Microsoft Azure', 'size': d.get('vmSize'), 'region': d.get('location'), 'zone': d.get('zone'),
+  'image': ' '.join(x for x in (d.get('publisher'), d.get('offer'), d.get('sku')) if x), 'priority': d.get('priority'),
+  'disk': ((od.get('managedDisk') or {}).get('storageAccountType') or ''), 'disk_gb': od.get('diskSizeGB')}))" 2>/dev/null;;
+  *hetzner*) python3 -c "
+import json, urllib.request
+t = urllib.request.urlopen('http://169.254.169.254/hetzner/v1/metadata', timeout=2).read().decode()
+d = dict(l.split(': ', 1) for l in t.splitlines() if ': ' in l and not l.startswith(' '))
+print(json.dumps({'provider': 'Hetzner Cloud', 'region': d.get('region'), 'zone': d.get('availability-zone'), 'id': d.get('instance-id')}))" 2>/dev/null;;
+  *amazon*) echo '{"provider": "Amazon Web Services"}';;
+  *google*) echo '{"provider": "Google Cloud"}';;
+  *digitalocean*) echo '{"provider": "DigitalOcean"}';;
+esac
 """, timeout=25)
         sec, cur = {}, None
         for ln in r.out.splitlines():
-            if ln.startswith("#") and ln[1:] in ("EEPROM", "BLV", "USB", "TREE", "FAN", "WIFI", "BT", "MEM", "THR"):
+            if ln.startswith("#") and ln[1:] in ("EEPROM", "BLV", "USB", "TREE", "FAN", "WIFI", "BT", "MEM", "THR", "DMI", "VIRT", "BOOT", "DISKS", "NICS", "PCI", "CLOUD"):
                 cur = ln[1:]
                 sec[cur] = []
             elif cur:
@@ -490,15 +518,16 @@ echo '#THR'; vcgencmd get_throttled 2>/dev/null
                 k, _, v = ln.partition("=")
                 ee[k.strip()] = v.strip()
         blv = sec.get("BLV", [])
-        devices = []
+        devices, seen_usb = [], set()
         tree = "\n".join(sec.get("TREE", []))
         for ln in sec.get("USB", []):
             m = re.match(r"Bus (\d+) Device (\d+): ID (\w+:\w+) (.*)", ln)
             if not m:
                 continue
             bus, dev, vid, name = int(m.group(1)), int(m.group(2)), m.group(3), m.group(4)
-            if "root hub" in name:
+            if "root hub" in name or (bus, dev) in seen_usb:
                 continue
+            seen_usb.add((bus, dev))
             drv, spd = "", ""
             for t in tree.splitlines():
                 mm = re.search(rf"Port \d+: Dev {dev}, .*?Class=([\w ]+), Driver=([\w\-/]+), ([\d.]+[MG])", t)
@@ -513,13 +542,48 @@ echo '#THR'; vcgencmd get_throttled 2>/dev/null
         bt = sec.get("BT", [])
         if bt and bt[0]:
             devices.append({"name": "Bluetooth controller (" + bt[0] + ")", "kind": "Bluetooth", "driver": bt[1] if len(bt) > 1 else "", "speed": "", "bus": "UART"})
+        # PCI devices (on a VM these are its virtual hardware), skipping bridges nobody needs to see
+        for ln in sec.get("PCI", []):
+            f = re.findall(r'"([^"]*)"', ln)
+            if len(f) >= 3 and not re.search(r"bridge|host bridge", f[0], re.I):
+                cls = re.sub(r"\s*\[[0-9a-f]{4}\]$", "", f[0]).replace("Unclassified device", "Other Device")
+                devices.append({"name": f"{f[1]} {f[2]}".strip(), "id": ln.split()[0], "kind": f"PCI · {cls}", "driver": "", "speed": "", "bus": "PCI"})
+        merged = []
+        for d in devices:
+            twin = next((m for m in merged if m["name"] == d["name"] and m["kind"] == d["kind"] and m["bus"] == d["bus"] and d["bus"] != "PCI"), None)
+            if twin:
+                twin["count"] = twin.get("count", 1) + 1
+            else:
+                merged.append(d)
+        devices = merged
+        dmi = dict(x.split("=", 1) for x in sec.get("DMI", []) if "=" in x)
+        boot = dict(x.split("=", 1) for x in sec.get("BOOT", []) if "=" in x)
+        disks = []
+        for ln in sec.get("DISKS", []):
+            p = dict(re.findall(r'(\w+)="([^"]*)"', ln))
+            if p.get("TYPE") == "disk" and p.get("SIZE", "").isdigit() and int(p["SIZE"]) > 0:
+                disks.append({"name": p.get("NAME", ""), "size": int(p["SIZE"]), "rota": p.get("ROTA") == "1",
+                              "tran": p.get("TRAN", ""), "model": p.get("MODEL", "").strip()})
+        nics = []
+        for ln in sec.get("NICS", []):
+            p = (ln.split("|") + [""] * 5)[:5]
+            sp = int(p[2]) if p[2].lstrip("-").isdigit() and int(p[2]) > 0 else None
+            nics.append({"name": p[0], "driver": p[1], "speed": sp, "mac": p[3], "state": p[4]})
+        cloud = {}
+        for ln in sec.get("CLOUD", []):
+            try:
+                cloud = {k: v for k, v in json.loads(ln).items() if v}
+            except ValueError:
+                pass
         fans = [x for x in sec.get("FAN", []) if x and not x.startswith("cooling_device")]
         thr = (sec.get("THR") or ["throttled=0x0"])[0].split("=")[-1]
         info = await device_info()
         return json_response({"eeprom": ee, "bootloader": blv, "devices": devices, "fans": fans, "throttled": thr,
                               "mem_split": sec.get("MEM", []), "model": info.get("model"), "serial": info.get("serial"),
                               "revision": info.get("revision"), "mem_gb": info.get("mem_gb"),
-                              "cooling": store.get("settings", {}).get("cooling", "")})
+                              "cooling": store.get("settings", {}).get("cooling", ""),
+                              "dmi": {k: v for k, v in dmi.items() if v and v.lower() not in ("to be filled by o.e.m.", "default string", "not specified", "none")},
+                              "virt": (sec.get("VIRT") or [""])[0], "boot": boot, "disks": disks, "nics": nics, "cloud": cloud})
 
     BOOT_ORDERS = {"0xf41": "SD Card, Then USB", "0xf14": "USB, Then SD Card", "0xf21": "Network, Then SD Card", "0xf1": "SD Card Only", "0xf4": "USB Only"}
 

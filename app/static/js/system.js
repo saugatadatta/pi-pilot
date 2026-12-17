@@ -25,6 +25,7 @@ $("#hRun").onclick = loadHealth;
 VIEWS.health = { enter: loadHealth };
 
 // ===================== hardware =====================
+const VIRT_NAMES = { microsoft: "Microsoft Hyper-V", kvm: "KVM", qemu: "QEMU", vmware: "VMware", oracle: "VirtualBox", xen: "Xen", amazon: "AWS Nitro", lxc: "LXC", docker: "Docker", podman: "Podman", wsl: "WSL", openvz: "OpenVZ", parallels: "Parallels", bhyve: "bhyve" };
 async function loadHw() {
   const d = await load($("#hwBoard"), () => api("/api/hardware")); if (!d) return;
   HWV.d = d;
@@ -37,7 +38,7 @@ async function loadHw() {
     INFO.cpu && INFO.cpu !== d.model ? ["Processor", esc(INFO.cpu)] : null,
     INFO.cores ? ["Cores", esc(INFO.cores)] : null,
     ["Memory", `${d.mem_gb} GB`],
-    INFO.virt ? ["Runs On", `Virtual Machine · ${esc(INFO.virt)}`, "", INFO.vendor ? `Provided by ${INFO.vendor}.` : ""] : null,
+    INFO.virt ? ["Runs On", `${/lxc|docker|podman|wsl|openvz/.test(INFO.virt) ? "Container" : "Virtual Machine"} · ${esc(VIRT_NAMES[INFO.virt] || INFO.virt)}`, "", INFO.vendor ? `Provided by ${INFO.vendor}.` : ""] : null,
     INFO.arch ? ["Architecture", esc(INFO.arch)] : null,
     pi && d.revision ? ["Revision", esc(d.revision)] : null,
     d.serial ? ["Serial", `<span class="mono">${esc(d.serial)}</span>`] : null,
@@ -45,7 +46,43 @@ async function loadHw() {
     pi ? ["Power And Heat", thr[0], thr[1]] : null,
     pi ? ["Cooling", `<button class="btn sm" id="hwCool"></button>`, "", "What is fitted. Used for temperature advice and overclock estimates."] : null,
   ]);
-  $("#hwSplit").classList.toggle("one", !HAS["rpi-eeprom-update"]);
+  // Firmware And Boot: what a PC, server or VM reports about its firmware (the Pi has Bootloader Settings instead)
+  const dmi = d.dmi || {}, bt = d.boot || {};
+  const fw = pi ? [] : [
+    dmi.bios_vendor || dmi.bios_version ? ["Firmware", esc([dmi.bios_vendor, dmi.bios_version].filter(Boolean).join(" · "))] : null,
+    dmi.bios_date ? ["Firmware Date", esc(dmi.bios_date)] : null,
+    dmi.board_vendor && dmi.board_vendor !== dmi.sys_vendor ? ["Platform", esc([dmi.board_vendor, dmi.board_name].filter(Boolean).join(" · "))] : null,
+    bt.mode ? ["Boot Mode", bt.mode === "uefi" ? "UEFI" : "Legacy BIOS"] : null,
+    bt.secureboot !== undefined && bt.secureboot !== "" ? ["Secure Boot", bt.secureboot === "1" ? "On" : "Off", bt.secureboot === "1" ? "ok" : "", "Secure Boot only starts a signed boot loader and kernel."] : null,
+    bt.tpm ? ["TPM", `Version ${esc(bt.tpm)}`, "", "A security chip (or a virtual one) that can hold keys and measure the boot."] : null,
+  ].filter(Boolean);
+  $("#hwFw").innerHTML = ledger(fw);
+  $("#hwFwPanel").hidden = !fw.length;
+  $("#hwSplit").classList.toggle("one", !(pi && HAS["rpi-eeprom-update"]) && !fw.length);
+  // Cloud Instance: what the provider's metadata service says (Azure, Hetzner)
+  const c = d.cloud || {}, spaced = t => String(t).replace(/([a-z])([A-Z])/g, "$1 $2");
+  const cl = [
+    c.size ? ["Size", esc(c.size.replace(/_/g, " "))] : null,
+    c.region ? ["Region", esc(spaced(c.region))] : null,
+    c.zone ? ["Zone", esc(c.zone)] : null,
+    c.image ? ["Image", esc(c.image)] : null,
+    c.disk ? ["System Disk", esc(`${c.disk_gb ? c.disk_gb + " GB · " : ""}${c.disk.replace(/_/g, " ")}`), "", "The disk type the provider gives this machine. Standard LRS is spinning-disk class; Premium is SSD."] : null,
+    c.priority && c.priority !== "Regular" ? ["Priority", esc(c.priority), "warn", "Spot machines can be taken back by the provider at short notice."] : null,
+    c.id ? ["Instance", `<span class="mono">${esc(c.id)}</span>`] : null,
+  ].filter(Boolean);
+  $("#hwCloud").innerHTML = ledger(cl);
+  $("#hwCloudAside").textContent = c.provider || "";
+  $("#hwCloudPanel").hidden = !c.provider;
+  // Disks And Network Cards: whole disks and real network interfaces
+  const io = [
+    ...(d.disks || []).map(k => [`Disk ${k.name}`, esc([fmt.bytes(k.size), k.model && !/^Virtual Disk$/i.test(k.model) ? k.model : INFO.virt ? "Virtual Disk" : "", k.tran ? k.tran.toUpperCase() : ""].filter(Boolean).join(" · "))]),
+    ...(d.nics || []).map(n => [`Network ${n.name}`, esc([n.speed ? (n.speed >= 1000 ? `${+(n.speed / 1000).toFixed(1)} Gbit/s` : `${n.speed} Mbit/s`) : "", n.driver, n.state && n.state !== "up" ? fmt.title(n.state) : ""].filter(Boolean).join(" · ")), n.state && n.state !== "up" ? "warn" : ""]),
+  ];
+  $("#hwIo").innerHTML = ledger(io);
+  $("#hwIoPanel").hidden = !io.length;
+  $("#hwSplit2").classList.toggle("one", !c.provider || !io.length);
+  $("#hwSplit2").hidden = !c.provider && !io.length;
+  $("#hwDevAside").textContent = d.devices.some(x => x.bus === "PCI") ? "USB, PCI And Wireless" : "USB And Wireless";
   $("#hwDevPanel").hidden = !d.devices.length;
   if (pi) pick($("#hwCool"), ["None", "Passive Heatsink", "Heatsink And Fan", "Case Fan", "Active Cooler"].map(v => ({ v, label: v })), d.cooling || "None", async v => { if (await act("/api/hardware/cooling", { cooling: v === "None" ? "" : v }, "Saved")) INFO.cooling = v === "None" ? "" : v; });
   const e = d.eeprom || {};
@@ -58,7 +95,7 @@ async function loadHw() {
     ["Network Install", e.NET_INSTALL_AT_POWER_ON === "1" ? "Available" : "Off"],
   ]);
   $("#btnEeprom").disabled = !HAS["rpi-eeprom-config"];
-  $("#usbBody").innerHTML = d.devices.map(x => `<tr><td class="name">${esc(x.name)}<span class="sub mono">${esc(x.id || "")}</span></td><td>${esc(x.kind)}</td><td class="num">${esc(x.speed ? (x.speed >= 5000 ? `USB 3 · ${x.speed / 1000} Gbit/s` : x.speed >= 480 ? `USB 2 · ${x.speed} Mbit/s` : `USB · ${x.speed} Mbit/s`) : x.bus ? `Bus ${x.bus}` : "–")}</td><td class="mono muted">${esc(x.driver || "–")}</td></tr>`).join("") || emptyRow(4, "No devices found.");
+  $("#usbBody").innerHTML = d.devices.map(x => `<tr><td class="name">${esc(x.name)}${x.count > 1 ? ` <span class="muted">× ${x.count}</span>` : ""}<span class="sub mono">${esc(x.id || "")}</span></td><td>${esc(x.kind)}</td><td class="num">${esc(x.speed ? (x.speed >= 5000 ? `USB 3 · ${x.speed / 1000} Gbit/s` : x.speed >= 480 ? `USB 2 · ${x.speed} Mbit/s` : `USB · ${x.speed} Mbit/s`) : x.bus ? (typeof x.bus === "number" ? `Bus ${x.bus}` : x.bus) : "–")}</td><td class="mono muted">${esc(x.driver || "–")}</td></tr>`).join("") || emptyRow(4, "No devices found.");
 }
 const HWV = { d: null };
 $("#btnEeprom").onclick = () => {
