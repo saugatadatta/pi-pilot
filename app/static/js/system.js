@@ -209,7 +209,7 @@ function renderDetected() {
     h["rpi-eeprom-update"] && ["Raspberry Pi Bootloader", ["rpi-eeprom", "ok"], "Bootloader settings and firmware updates"],
     i.nm && ["NetworkManager", [`${i.nm} · ${i.nm_active === "active" ? "Running" : "Stopped"}`, "ok"], "Network details and Wi-Fi settings"],
     (h.ufw || h.nft) && ["Firewall Tool", [h.ufw ? "ufw" : "nftables", "ok"], h.ufw ? "ufw is installed; Pi Pilot's basic firewall works alongside it" : "The basic firewall uses nftables directly"],
-    h.smartctl && ["Drive Health Tool", ["smartctl", "ok"], "Full drive health in Storage"],
+    h.smartctl && ["Drive Health Tool", ["smartctl", "ok"], "Installed on this server. Pi Pilot doesn't read drive health yet."],
     h["unattended-upgrade"] && ["Automatic Updates", ["unattended-upgrades", "ok"], "Nightly security fixes, set in Updates"],
   ].filter(Boolean);
   $("#detected").innerHTML = !rows.length ? `<p class="empty">No extra tools found. The core screens work on any Linux server.</p>` : rows.map(r => `<div><div><b>${r[0]}</b><p>${esc(r[2])}</p></div><span class="found ${r[1][1]}">${esc(r[1][0])}</span></div>`).join("");
