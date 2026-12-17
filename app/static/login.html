@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign In · Pi Pilot</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/login.css">
+<script src="/theme.js"></script>
+</head>
+<body class="signin-page">
+<section class="sart" aria-hidden="true">
+  <header class="sart-top"><svg class="pmark" viewBox="0 0 32 32" aria-hidden="true"><rect class="pm-bg" width="32" height="32"/><path class="pm-fg" d="M8.5 9.5l7 6.5-7 6.5M17.5 22.5h6.5"/><rect class="pm-dot" x="21.5" y="7.5" width="4" height="4"/></svg><span><b>Pi <em>Pilot</em></b><small>Agentless Over SSH</small></span></header>
+  <svg class="smap" viewBox="40 70 720 520" preserveAspectRatio="xMidYMid meet"><g class="links"><path class="ln" d="M208 197 L354 283"/><path class="ln" d="M400 143 L400 264"/><path class="ln" d="M592 197 L446 283"/><path class="ln" d="M208 423 L354 337"/><path class="ln" d="M400 477 L400 356"/><path class="ln" d="M592 423 L446 337"/></g><g class="flows"><path class="fl dn k0" pathLength="100" d="M208 197 L354 283"/><path class="fl up k0" pathLength="100" d="M208 197 L354 283"/><path class="fl dn k1" pathLength="100" d="M400 143 L400 264"/><path class="fl up k1" pathLength="100" d="M400 143 L400 264"/><path class="fl dn k2" pathLength="100" d="M592 197 L446 283"/><path class="fl up k2" pathLength="100" d="M592 197 L446 283"/><path class="fl dn k3" pathLength="100" d="M208 423 L354 337"/><path class="fl up k3" pathLength="100" d="M208 423 L354 337"/><path class="fl dn k4" pathLength="100" d="M400 477 L400 356"/><path class="fl up k4" pathLength="100" d="M400 477 L400 356"/><path class="fl dn k5" pathLength="100" d="M592 423 L446 337"/><path class="fl up k5" pathLength="100" d="M592 423 L446 337"/></g><g class="hub" transform="translate(400 310)"><rect class="halo" x="-64" y="-64" width="128" height="128"/><rect class="halo h2" x="-82" y="-82" width="164" height="164"/><rect class="hb" x="-46" y="-46" width="92" height="92"/><path class="hp" d="M-20-17l15 14-15 14M3 15h18"/><rect class="hd" x="13" y="-23" width="8" height="8"/></g><g class="nd" transform="translate(170 175)"><rect class="b" x="-38" y="-28" width="76" height="56"/><rect class="s" x="-24" y="-17" width="48" height="34"/><rect class="a" x="-7" y="-6" width="14" height="14"/><path class="l" d="M-19-11h3M-13-11h3M-7-11h3M-1-11h3M5-11h3M11-11h3M17-11h3M24-3h5v8h-5"/><circle class="okp q0" cx="38" cy="-28" r="4"/><circle class="ok" cx="38" cy="-28" r="4"/></g><text class="nm" x="170" y="223">Raspberry Pi</text><text class="sub" x="170" y="239">Live · 1 s</text><g class="nd" transform="translate(400 115)"><rect class="b" x="-38" y="-28" width="76" height="56"/><rect class="s" x="-24" y="-20" width="48" height="11"/><rect class="s" x="-24" y="-5" width="48" height="11"/><rect class="s" x="-24" y="10" width="48" height="11"/><path class="l" d="M-18-14.5h3M-18 .5h3M-18 15.5h3M2-14.5h16M2 .5h16M2 15.5h16"/><circle class="okp q1" cx="38" cy="-28" r="4"/><circle class="ok" cx="38" cy="-28" r="4"/></g><text class="nm" x="400" y="163">Ubuntu Server</text><text class="sub" x="400" y="179">Updates · Services</text><g class="nd" transform="translate(630 175)"><rect class="b" x="-38" y="-28" width="76" height="56"/><path class="s" d="M-19 15h38a10 10 0 0 0 1-20 14 14 0 0 0-27-5 10 10 0 0 0-12 25z"/><rect class="a" x="-7" y="-1" width="14" height="10"/><path class="l" d="M-7 2h14"/><circle class="okp q2" cx="38" cy="-28" r="4"/><circle class="ok" cx="38" cy="-28" r="4"/></g><text class="nm" x="630" y="223">Azure VM</text><text class="sub" x="630" y="239">fwknop · Key</text><g class="nd" transform="translate(170 445)"><rect class="b" x="-38" y="-28" width="76" height="56"/><rect class="s" x="-20" y="-20" width="40" height="40"/><path class="l" d="M-14-7h28M-14 7h28"/><rect class="a" x="8" y="-15" width="3" height="3"/><rect class="a" x="8" y="-1" width="3" height="3"/><rect class="a" x="8" y="13" width="3" height="3"/><circle class="okp q0" cx="38" cy="-28" r="4"/><circle class="ok" cx="38" cy="-28" r="4"/></g><text class="nm" x="170" y="493">Home NAS</text><text class="sub" x="170" y="509">Storage · Health</text><g class="nd" transform="translate(400 505)"><rect class="b" x="-38" y="-28" width="76" height="56"/><path class="s" d="M0-20 21-9v20L0 22-21 11V-9z"/><path class="l" d="M-21-9 0 1 21-9M0 1v21"/><circle class="okp q1" cx="38" cy="-28" r="4"/><circle class="ok" cx="38" cy="-28" r="4"/></g><text class="nm" x="400" y="553">Docker Host</text><text class="sub" x="400" y="569">Containers · Logs</text><g class="nd" transform="translate(630 445)"><rect class="b" x="-38" y="-28" width="76" height="56"/><path class="s" d="M-12-6a12 12 0 1 0 24 0a12 12 0 1 0-24 0"/><path class="l" d="M-12-6h24M0-18c-6 6-6 18 0 24M0-18c6 6 6 18 0 24"/><rect class="s" x="-20" y="12" width="40" height="9"/><rect class="a" x="-15" y="15" width="3" height="3"/><circle class="okp q2" cx="38" cy="-28" r="4"/><circle class="ok" cx="38" cy="-28" r="4"/></g><text class="nm" x="630" y="493">Cloud Server</text><text class="sub" x="630" y="509">Firewall · Tasks</text></svg>
+  <div class="shero"><h2>Every server, <em>one cockpit.</em></h2><p>Raspberry Pi, home servers and cloud VMs: processes, containers, updates and a terminal, over plain SSH. Nothing to install.</p></div>
+</section>
+<div class="sbg" aria-hidden="true"><svg class="sbg-rings" viewBox="-100 -100 200 200"><circle class="rg r1" r="46"/><circle class="rg r2" r="70"/><circle class="rg r3" r="94"/></svg><div class="sbg-top sbg-n"><svg class="sbg-ic" viewBox="-42 -34 84 66"><g class="nd" transform="translate(0 0)"><rect class="b" x="-38" y="-28" width="76" height="56"/><path class="s" d="M-19 15h38a10 10 0 0 0 1-20 14 14 0 0 0-27-5 10 10 0 0 0-12 25z"/><rect class="a" x="-7" y="-1" width="14" height="10"/><path class="l" d="M-7 2h14"/><circle class="okp q1" cx="38" cy="-28" r="4"/><circle class="ok" cx="38" cy="-28" r="4"/></g></svg><b>Azure VM</b><i class="sbg-ln up"></i></div><span></span><div class="sbg-row"><div class="sbg-n"><i class="sbg-ln dn k0"></i><svg class="sbg-ic" viewBox="-42 -34 84 66"><g class="nd" transform="translate(0 0)"><rect class="b" x="-38" y="-28" width="76" height="56"/><rect class="s" x="-24" y="-17" width="48" height="34"/><rect class="a" x="-7" y="-6" width="14" height="14"/><path class="l" d="M-19-11h3M-13-11h3M-7-11h3M-1-11h3M5-11h3M11-11h3M17-11h3M24-3h5v8h-5"/><circle class="okp q0" cx="38" cy="-28" r="4"/><circle class="ok" cx="38" cy="-28" r="4"/></g></svg><b>Raspberry Pi</b></div><div class="sbg-n"><i class="sbg-ln dn k1"></i><svg class="sbg-ic" viewBox="-42 -34 84 66"><g class="nd" transform="translate(0 0)"><rect class="b" x="-38" y="-28" width="76" height="56"/><rect class="s" x="-24" y="-20" width="48" height="11"/><rect class="s" x="-24" y="-5" width="48" height="11"/><rect class="s" x="-24" y="10" width="48" height="11"/><path class="l" d="M-18-14.5h3M-18 .5h3M-18 15.5h3M2-14.5h16M2 .5h16M2 15.5h16"/><circle class="okp q1" cx="38" cy="-28" r="4"/><circle class="ok" cx="38" cy="-28" r="4"/></g></svg><b>Ubuntu</b></div><div class="sbg-n"><i class="sbg-ln dn k2"></i><svg class="sbg-ic" viewBox="-42 -34 84 66"><g class="nd" transform="translate(0 0)"><rect class="b" x="-38" y="-28" width="76" height="56"/><rect class="s" x="-20" y="-20" width="40" height="40"/><path class="l" d="M-14-7h28M-14 7h28"/><rect class="a" x="8" y="-15" width="3" height="3"/><rect class="a" x="8" y="-1" width="3" height="3"/><rect class="a" x="8" y="13" width="3" height="3"/><circle class="okp q2" cx="38" cy="-28" r="4"/><circle class="ok" cx="38" cy="-28" r="4"/></g></svg><b>Home NAS</b></div><div class="sbg-n"><i class="sbg-ln dn k3"></i><svg class="sbg-ic" viewBox="-42 -34 84 66"><g class="nd" transform="translate(0 0)"><rect class="b" x="-38" y="-28" width="76" height="56"/><path class="s" d="M-12-6a12 12 0 1 0 24 0a12 12 0 1 0-24 0"/><path class="l" d="M-12-6h24M0-18c-6 6-6 18 0 24M0-18c6 6 6 18 0 24"/><rect class="s" x="-20" y="12" width="40" height="9"/><rect class="a" x="-15" y="15" width="3" height="3"/><circle class="okp q0" cx="38" cy="-28" r="4"/><circle class="ok" cx="38" cy="-28" r="4"/></g></svg><b>Cloud Server</b></div></div></div>
+<div class="sside">
+<main class="sbox" aria-live="polite">
+  <div class="sbrand"><svg class="pmark" viewBox="0 0 32 32" aria-hidden="true"><rect class="pm-bg" width="32" height="32"/><path class="pm-fg" d="M8.5 9.5l7 6.5-7 6.5M17.5 22.5h6.5"/><rect class="pm-dot" x="21.5" y="7.5" width="4" height="4"/></svg><div><b>Pi <em>Pilot</em></b><span>Agentless Over SSH</span></div></div>
+  <ol class="ssteps" id="ssteps"></ol>
+
+  <!-- first run: make the first admin -->
+  <form data-sp="first" autocomplete="off">
+    <h3>Set Up Pi Pilot</h3>
+    <p class="lead">Create the first admin. The setup code is in the container log: <span class="mono">docker logs pi-pilot</span></p>
+    <label class="field"><span>Setup Code</span><input class="search plainin mono" name="code" placeholder="XXXX-XXXX-XXXX" required spellcheck="false"></label>
+    <label class="field"><span>User Name</span><input class="search plainin" name="user" placeholder="admin" required spellcheck="false" autocapitalize="none"></label>
+    <label class="field"><span>Password</span><input class="search plainin" name="password" type="password" minlength="10" required autocomplete="new-password"></label>
+    <label class="field"><span>Password Again</span><input class="search plainin" name="again" type="password" minlength="10" required autocomplete="new-password"></label>
+    <p class="err" hidden></p>
+    <div class="btns"><span class="grow"></span><button class="btn primary">Continue</button></div>
+  </form>
+
+  <!-- password -->
+  <form data-sp="password">
+    <h3>Sign In</h3>
+    <label class="field"><span>User Name</span><input class="search plainin" name="user" required spellcheck="false" autocapitalize="none" autocomplete="username"></label>
+    <label class="field"><span>Password</span><input class="search plainin" name="password" type="password" required autocomplete="current-password"></label>
+    <p class="err" hidden></p>
+    <div class="btns"><span class="grow"></span><button class="btn primary">Continue</button></div>
+  </form>
+
+  <!-- a new user's first sign-in: replace the one-time password -->
+  <form data-sp="change">
+    <h3>Choose Your Password</h3>
+    <p class="lead">The one-time password worked. Now pick your own: at least 10 characters.</p>
+    <label class="field"><span>New Password</span><input class="search plainin" name="password" type="password" minlength="10" required autocomplete="new-password"></label>
+    <label class="field"><span>Password Again</span><input class="search plainin" name="again" type="password" minlength="10" required autocomplete="new-password"></label>
+    <p class="err" hidden></p>
+    <div class="btns"><button type="button" class="btn" data-restart>Start Again</button><span class="grow"></span><button class="btn primary">Continue</button></div>
+  </form>
+
+  <!-- set up the authenticator app -->
+  <form data-sp="totp">
+    <h3>Set Up Two-Step Sign-In</h3>
+    <p class="lead">Required for every Pi Pilot user. Scan this with an authenticator app, such as Microsoft Authenticator, Google Authenticator or 2FAS.</p>
+    <div class="enrol">
+      <div class="qr" id="qr" role="img" aria-label="QR code for your authenticator app"></div>
+      <div>
+        <span class="flabel">Can't Scan? Type This Key</span>
+        <code class="secret" id="secret">…</code>
+        <span class="flabel">Account</span><span class="mono small" id="acct"></span>
+        <span class="flabel">Type</span><span class="small">Time-based, 6 digits, 30 seconds</span>
+      </div>
+    </div>
+    <div class="field"><span>Code From The App</span><div class="otp sm" id="otpSetup"></div></div>
+    <p class="err" hidden></p>
+    <div class="btns"><button type="button" class="btn" data-restart>Start Again</button><span class="grow"></span><button class="btn primary">Verify</button></div>
+  </form>
+
+  <!-- recovery codes, shown once -->
+  <form data-sp="recovery">
+    <h3>Save Your Recovery Codes</h3>
+    <p class="lead">If you lose your phone, each of these signs you in once. They're shown only now.</p>
+    <div class="rcodes" id="rcodes"></div>
+    <div class="frow"><button type="button" class="btn sm" id="rcCopy"><svg class="ico"><use href="#i-copy"/></svg>Copy All</button><button type="button" class="btn sm" id="rcSave"><svg class="ico"><use href="#i-download"/></svg>Download</button></div>
+    <label class="ckrow"><input type="checkbox" class="ck" id="rcAck"> <span>I've saved these somewhere safe</span></label>
+    <div class="btns"><span class="grow"></span><button class="btn primary" id="rcDone" disabled>Finish</button></div>
+  </form>
+
+  <!-- the code from the app -->
+  <form data-sp="code">
+    <h3>Enter Your Code</h3>
+    <p class="lead">The 6-digit code from your authenticator app for <b id="codeFor">Pi Pilot</b>.</p>
+    <div class="otp" id="otpCode"></div>
+    <div class="otpmeta"><span class="ring" id="ring"></span><span class="muted" id="ringText"></span><span class="grow"></span><button type="button" class="link" data-go="recoveryuse">Use A Recovery Code</button></div>
+    <p class="err" hidden></p>
+    <div class="btns"><button type="button" class="btn" data-restart>Back</button><span class="grow"></span><button class="btn primary">Sign In</button></div>
+  </form>
+
+  <!-- a recovery code instead -->
+  <form data-sp="recoveryuse">
+    <h3>Use A Recovery Code</h3>
+    <p class="lead">Each code works once. Afterwards, set up your new phone from My Account.</p>
+    <label class="field"><span>Recovery Code</span><input class="search plainin mono" name="code" placeholder="xxxx-xxxx-xx" required spellcheck="false" autocapitalize="none"></label>
+    <p class="err" hidden></p>
+    <div class="btns"><button type="button" class="btn" data-go="code">Back</button><span class="grow"></span><button class="btn primary">Sign In</button></div>
+  </form>
+</main>
+<p class="snote"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Every sign-in needs your password and a code from your authenticator app. Repeated wrong tries lock the address for a while.</span></p>
+</div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M4 20h16"/></symbol>
+</svg>
+<script src="/login.js"></script>
+</body>
+</html>

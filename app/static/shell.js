@@ -1,0 +1,696 @@
+"use strict";
+// The shell around the servers: the band (Pi Pilot menu with the server list, server tabs, account), App Settings and the add-server flow.
+// Each server tab is the full app for that server (/app?s=<id>) in a frame.
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ico = id => `<svg class="ico"><use href="#i-${id}"/></svg>`;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+let ME = {}, SERVERS = [], SETTINGS = {}, SEC = {}, USERS = [], TABS = [], ACTIVE = "welcome";
+const FRAMES = {};
+
+// ===================== API =====================
+async function api(path, body, retried) {
+  const opt = { method: body === undefined ? "GET" : "POST", credentials: "same-origin", headers: { "X-PiPilot": "1" } };
+  if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  let r;
+  try { r = await fetch(path, opt); } catch { throw new Error("Can't reach Pi Pilot. Check the network."); }
+  let d = {};
+  const t = await r.text();
+  try { d = t ? JSON.parse(t) : {}; } catch { d = { error: t.slice(0, 200) }; }
+  if (r.status === 401) {
+    if (d.need_code && !retried) { if (await askCode()) return api(path, body, true); throw new Error("Cancelled: no code entered"); }
+    location.href = "/login"; throw new Error("Signed out");
+  }
+  if (!r.ok) { const e = new Error(d.error || `Request failed (${r.status})`); e.status = r.status; throw e; }
+  return d;
+}
+let toastT;
+// Copy that also works on plain http:// and inside tabs, where browsers hide navigator.clipboard.
+// Must be called from a click or key press. Resolves true when the text reached the clipboard.
+async function copyText(t) {
+  if (!t) return false;
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(t); return true; } } catch { /* fall back */ }
+  const a = document.createElement("textarea"), back = document.activeElement;
+  a.value = t; a.setAttribute("readonly", ""); a.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+  document.body.appendChild(a); a.select();
+  let ok = false; try { ok = document.execCommand("copy"); } catch { ok = false; }
+  a.remove(); back?.focus?.();
+  return ok;
+}
+function toast(t, kind) { const n = $("#toast"); n.textContent = t; n.dataset.kind = kind || ""; n.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => n.classList.remove("on"), kind === "bad" ? 5000 : 2600); }
+
+function otpBoxes(box, onFull) {
+  box.innerHTML = `${'<input inputmode="numeric" maxlength="1" autocomplete="one-time-code">'.repeat(3)}<i></i>${'<input inputmode="numeric" maxlength="1">'.repeat(3)}`;
+  const ins = $$("input", box);
+  ins.forEach((inp, i) => {
+    inp.addEventListener("input", () => { inp.value = inp.value.replace(/\D/g, "").slice(-1); if (inp.value && ins[i + 1]) ins[i + 1].focus(); if (onFull && ins.every(x => x.value)) onFull(); });
+    inp.addEventListener("keydown", e => { if (e.key === "Backspace" && !inp.value && ins[i - 1]) ins[i - 1].focus(); if (e.key === "Enter" && onFull) { e.preventDefault(); onFull(); } });
+    inp.addEventListener("paste", e => { e.preventDefault(); const d = (e.clipboardData.getData("text") || "").replace(/\D/g, "").slice(0, 6); [...d].forEach((c, j) => (ins[j].value = c)); (ins[d.length] || ins[5]).focus(); if (onFull && d.length === 6) onFull(); });
+  });
+  return () => ins.map(i => i.value).join("");
+}
+// A fresh code before a risky change: its own small dialog, above any other.
+function askCode() {
+  let el = $("#codeScrim");
+  if (!el) {
+    el = document.createElement("div"); el.className = "scrim codescrim"; el.id = "codeScrim";
+    el.innerHTML = `<div class="dialog codeask" role="dialog" aria-modal="true" aria-labelledby="caTitle"><h3 id="caTitle">Enter Your Code</h3>
+      <p>This change needs a fresh code from your authenticator app.</p><div class="otp"></div><p class="err" hidden></p>
+      <div class="btns"><span class="grow"></span><button class="btn" data-cc>Cancel</button><button class="btn primary" data-cok>Continue</button></div></div>`;
+    document.body.appendChild(el);
+    el._val = otpBoxes($(".otp", el), () => $("[data-cok]", el).click());
+  }
+  return new Promise(res => {
+    const ins = $$(".otp input", el), err = $(".err", el), ok = $("[data-cok]", el);
+    ins.forEach(i => (i.value = "")); err.hidden = true; ok.disabled = false; ok.textContent = "Continue";
+    el.classList.add("on"); setTimeout(() => ins[0].focus(), 30);
+    const done = v => { el.classList.remove("on"); ok.onclick = null; res(v); };
+    $("[data-cc]", el).onclick = () => done(false);
+    ok.onclick = async () => {
+      const code = el._val();
+      if (code.length !== 6) { err.textContent = "Enter all 6 digits."; err.hidden = false; return; }
+      ok.disabled = true; ok.textContent = "Checking…";
+      try { await api("/api/auth/stepup", { code }, true); done(true); }
+      catch (e) { err.textContent = e.message; err.hidden = false; ok.disabled = false; ok.textContent = "Continue"; ins.forEach(i => (i.value = "")); ins[0].focus(); }
+    };
+  });
+}
+
+// ===================== general dialog =====================
+let gResolve = null, gRun = null;
+function gdlg({ title, html = "", ok = "OK", cls = "btn primary", cancel = "Cancel", wide = false, run = null }) {
+  if (gResolve) gResolve(false);
+  $("#gTitle").textContent = title; $("#gBody").innerHTML = html; $("#gErr").hidden = true;
+  $("#gOk").textContent = ok; $("#gOk").className = cls; $("#gOk").hidden = !ok; $("#gOk").disabled = false;
+  $("#gCancel").textContent = cancel || "Close"; $("#gDialog").classList.toggle("wide", wide);
+  $("#gScrim").classList.add("on"); gRun = run;
+  const ack = $("#gBody [data-ack]"); if (ack) { $("#gOk").disabled = true; ack.onchange = () => { $("#gOk").disabled = !ack.checked; }; }
+  setTimeout(() => ($("#gBody input:not([type=checkbox]):not([type=radio])") || $("#gCancel")).focus(), 30);
+  return new Promise(res => { gResolve = res; });
+}
+function gClose(v) { $("#gScrim").classList.remove("on"); const r = gResolve; gResolve = null; gRun = null; if (r) r(v); }
+$("#gCancel").onclick = () => gClose(false);
+$("#gOk").onclick = async () => {
+  if (!gRun) return gClose(true);
+  const b = $("#gOk"), label = b.textContent; b.disabled = true; b.textContent = "Working…"; $("#gErr").hidden = true;
+  try { const v = await gRun($("#gBody")); if (v !== "keep") gClose(v === undefined ? true : v); else { b.disabled = false; b.textContent = label; } }
+  catch (e) { $("#gErr").textContent = e.message; $("#gErr").hidden = false; b.disabled = false; b.textContent = label; }
+};
+$("#gBody").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches("input:not([type=checkbox]):not([type=radio])") && !$("#gOk").disabled) { e.preventDefault(); $("#gOk").click(); } });
+
+// ===================== menus =====================
+function closeAll() {
+  for (const [m, b] of [["#appMenu", "#appBtn"], ["#acctMenu", "#whoBtn"]]) { $(m).classList.remove("on"); $(b).classList.remove("on"); }
+  $("#rowMenu").classList.remove("on"); $("#pickMenu").classList.remove("on");
+}
+function toggle(menuSel, btnSel) { const on = !$(menuSel).classList.contains("on"); closeAll(); $(menuSel).classList.toggle("on", on); $(btnSel).classList.toggle("on", on); return on; }
+function place(menu, btn, alignRight = true) {
+  const r = btn.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = Math.max(8, Math.min(alignRight ? r.right - w : r.left, innerWidth - w - 8)) + "px";
+  menu.style.top = (r.bottom + 4 + h > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + "px";
+}
+let rowPick = null;
+function rowMenu(btn, items, onPick) {
+  closeAll();
+  const m = $("#rowMenu");
+  m.innerHTML = items.map(it => it === "-" ? "<hr>" : `<button data-k="${it[0]}" class="${it[3] || ""}" ${it[4] ? "disabled" : ""}><span>${ico(it[2])}${esc(it[1])}</span></button>`).join("");
+  rowPick = onPick; m.classList.add("on"); place(m, btn);
+}
+$("#rowMenu").addEventListener("click", e => { const b = e.target.closest("button[data-k]"); if (!b || b.disabled) return; $("#rowMenu").classList.remove("on"); if (rowPick) rowPick(b.dataset.k); });
+let pickCb = null;
+function pick(btn, options, current, onPick) {
+  closeAll();
+  const m = $("#pickMenu");
+  m.innerHTML = options.map(([v, l]) => `<button data-v="${esc(v)}" class="${String(v) === String(current) ? "chosen" : ""}"><span>${esc(l)}</span></button>`).join("");
+  pickCb = onPick; m.classList.add("on"); m.style.minWidth = Math.max(200, btn.offsetWidth) + "px"; place(m, btn);
+}
+$("#pickMenu").addEventListener("click", e => { const b = e.target.closest("button[data-v]"); if (!b) return; $("#pickMenu").classList.remove("on"); if (pickCb) pickCb(b.dataset.v); });
+
+$("#appBtn").addEventListener("click", e => { e.stopPropagation(); openLauncher(); });
+$("#whoBtn").addEventListener("click", e => { e.stopPropagation(); toggle("#acctMenu", "#whoBtn"); });
+// the Pi Pilot menu holds the server list, Add Server, App Settings and the theme
+function openLauncher() { $("#lSearch").value = ""; renderLauncher(); if (toggle("#appMenu", "#appBtn") && matchMedia("(hover: hover)").matches) setTimeout(() => $("#lSearch").focus(), 30); }
+document.addEventListener("click", e => {
+  if (e.target.closest("[data-add]")) { e.preventDefault(); closeAll(); openAdd(); return; }
+  const g = e.target.closest("[data-goto]"); if (g) { closeAll(); openTab(g.dataset.goto); return; }
+  const gs = e.target.closest("[data-goto-sec]"); if (gs) { closeAll(); openTab("settings"); goSec(gs.dataset.gotoSec); return; }
+  if (e.target.closest("[data-launch]")) { e.stopPropagation(); openLauncher(); return; }
+  if (e.target.closest("[data-theme-toggle]")) { setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); closeAll(); return; }
+  if (e.target.closest("[data-chpw]")) { closeAll(); changePassword(); return; }
+  if (e.target.closest("[data-move2fa]")) { closeAll(); move2fa(); return; }
+  const o = e.target.closest("[data-open]"); if (o) { closeAll(); openTab(o.dataset.open); return; }
+  if (!e.target.closest(".appmenu, .acctmenu, #rowMenu, #pickMenu")) closeAll();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { closeAll(); if ($("#addScrim").classList.contains("on") && !ADD.busy) closeAdd(); }
+  if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) { e.preventDefault(); openLauncher(); }
+});
+// a click inside a server tab never reaches this page: close open menus when focus moves into it
+addEventListener("blur", () => setTimeout(() => { if (document.activeElement?.tagName === "IFRAME") closeAll(); }, 0));
+$$("#appMenu button, #acctMenu button").forEach(b => b.addEventListener("click", () => setTimeout(closeAll, 0)));
+
+// tooltips
+const tip = $("#tip");
+document.addEventListener("mouseover", e => {
+  const el = e.target.closest("[data-tip]"); if (!el || !el.dataset.tip) return;
+  tip.textContent = el.dataset.tip; tip.classList.add("on");
+  const r = el.getBoundingClientRect(), w = tip.offsetWidth;
+  tip.style.left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8) + "px";
+  tip.style.top = r.bottom + 8 + "px";
+});
+document.addEventListener("mouseout", e => { if (e.target.closest("[data-tip]")) tip.classList.remove("on"); });
+
+// ===================== theme =====================
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("pp-theme", t); } catch { /* private mode */ }
+  for (const f of Object.values(FRAMES)) { try { f.contentDocument.documentElement.dataset.theme = t; } catch { /* loading */ } }
+  syncTheme();
+}
+function syncTheme() {
+  const t = document.documentElement.dataset.theme;
+  $$("#themeTabs button").forEach(b => b.classList.toggle("on", b.dataset.themeSet === t));
+  $("#appMenu [data-theme-toggle] em").textContent = t === "dark" ? "Light Theme" : "Dark Theme";
+  $("#appMenu [data-theme-toggle] use").setAttribute("href", t === "dark" ? "#i-sun" : "#i-moon");
+}
+// the theme button inside a server tab saves the choice; the top bar and the other tabs follow it
+addEventListener("storage", e => {
+  if (e.key === "pp-theme" && (e.newValue === "dark" || e.newValue === "light") && e.newValue !== document.documentElement.dataset.theme) setTheme(e.newValue);
+});
+$("#themeTabs").addEventListener("click", e => { const b = e.target.closest("[data-theme-set]"); if (b) setTheme(b.dataset.themeSet); });
+
+// ===================== servers: look =====================
+const OS = { raspbian: ["Pi", "pi"], debian: ["D", "debian"], ubuntu: ["U", "ubuntu"], fedora: ["F", "fedora"], rhel: ["R", "rhel"], centos: ["C", "rhel"],
+  rocky: ["R", "rhel"], almalinux: ["A", "rhel"], arch: ["A", "arch"], alpine: ["A", "alpine"] };
+function tile(s, cls = "") {
+  let [t, c] = s.kind === "pi" ? ["Pi", "pi"] : (OS[s.os_id] || [(s.name || "?")[0].toUpperCase(), "linux"]);
+  if (!s.online) c = "off";
+  return `<span class="lic ${c} ${cls}">${esc(t)}</span>`;
+}
+const byId = id => SERVERS.find(s => s.id === id);
+function line(s) {
+  if (!s.watch) return "Watching paused";
+  if (!s.online) return s.down_since ? `Offline since ${clock(s.down_since)}` : (s.error ? "Can't connect" : "Connecting…");
+  if (s.limited) return "Online · " + s.limited;
+  const bits = [];
+  if (s.cpu != null) bits.push(`CPU ${Math.round(s.cpu)}%`);
+  if (s.temp) bits.push(`${Math.round(s.temp)} °C`);
+  if (s.mem != null) bits.push(`Mem ${s.mem}%`);
+  return "Online" + (bits.length ? " · " + bits.join(" · ") : "");
+}
+function clock(ts) { const d = new Date(ts * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; }
+function ago(ts) {
+  if (!ts) return "Never";
+  const s = Date.now() / 1000 - ts;
+  if (s < 90) return "Just now"; if (s < 3600) return `${Math.round(s / 60)} min ago`; if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  const d = Math.round(s / 86400); return d === 1 ? "Yesterday" : `${d} days ago`;
+}
+// one short reading for the server list: what matters at a glance
+function brief(s) {
+  if (!s.watch) return "Paused";
+  if (!s.online) return `<span class="bad-t">${s.down_since ? "Offline since " + clock(s.down_since) : s.error ? "Can't connect" : "Connecting…"}</span>`;
+  if (s.limited) return "No live readings";
+  const bits = [];
+  if (s.cpu != null) bits.push(`${Math.round(s.cpu)}% CPU`);
+  if (s.temp) bits.push(`${Math.round(s.temp)} °C`);
+  return bits.join(" · ") || "Online";
+}
+const addr = s => `${s.user}@${s.host}${s.port !== 22 ? ":" + s.port : ""}`;
+const dot = s => `<i class="sdot ${!s.watch ? "" : s.online ? (s.alert_level === "bad" ? "bad" : "ok") : "bad"}"></i>`;
+const bubble = s => s.alerts ? `<span class="bubble ${s.alert_level === "bad" ? "bad" : "warn"}">${s.alerts > 99 ? "99+" : s.alerts}</span>` : "";
+
+// ===================== tabs =====================
+function saveTabs() { try { localStorage.setItem("pp-tabs", JSON.stringify({ tabs: TABS, active: ACTIVE })); } catch { /* private */ } }
+function renderTabs() {
+  const html = TABS.map(id => {
+    if (id === "settings") return `<button class="stab ${ACTIVE === id ? "on" : ""}" data-tab="settings">${ico("cog").replace('class="ico"', 'class="ico sico"')}<span class="sname"><b>App Settings</b><small>Servers, Users, Account</small></span><span class="tx" aria-label="Close tab">${ico("x")}</span></button>`;
+    const s = byId(id); if (!s) return "";
+    const sub = s.online || !s.watch ? `${s.host}` : "Offline";
+    return `<button class="stab ${ACTIVE === id ? "on" : ""}" data-tab="${esc(id)}" data-tip="${esc(addr(s) + " · " + line(s))}">${dot(s)}<span class="sname"><b>${esc(s.name)}</b><small class="${s.online || !s.watch ? "" : "err-t"}">${esc(sub)}</small></span>${bubble(s)}<span class="tx" aria-label="Close tab">${ico("x")}</span></button>`;
+  }).join("");
+  $("#stabs").innerHTML = html + `<button class="newtab" id="newTab" aria-label="Open a server" data-tip="Open A Server">${ico("plus")}</button>`;
+}
+$("#stabs").addEventListener("click", e => {
+  if (e.target.closest("#newTab")) { e.stopPropagation(); openLauncher(); return; }
+  const t = e.target.closest(".stab"); if (!t) return;
+  if (e.target.closest(".tx")) { e.stopPropagation(); closeTab(t.dataset.tab); return; }
+  openTab(t.dataset.tab);
+});
+// middle-click closes a tab, like a browser
+$("#stabs").addEventListener("auxclick", e => { const t = e.target.closest(".stab"); if (t && e.button === 1) { e.preventDefault(); closeTab(t.dataset.tab); } });
+
+function openTab(id) {
+  if (id !== "settings" && id !== "welcome" && !byId(id)) return;
+  if (id !== "welcome" && !TABS.includes(id)) TABS.push(id);
+  if (id !== "settings" && id !== "welcome" && !FRAMES[id]) {
+    const f = document.createElement("iframe");
+    f.className = "srvframe"; f.dataset.pane = id; f.title = byId(id).name;
+    f.src = `/app?s=${encodeURIComponent(id)}`;
+    $("#stage").appendChild(f); FRAMES[id] = f;
+  }
+  ACTIVE = id;
+  $$("#stage > [data-pane]").forEach(p => p.classList.toggle("on", p.dataset.pane === id));
+  if (id === "settings") loadSettings();
+  renderTabs(); saveTabs(); closeAll();
+  document.title = id === "settings" ? "App Settings · Pi Pilot" : id === "welcome" ? "Pi Pilot" : `${byId(id).name} · Pi Pilot`;
+}
+function closeTab(id) {
+  const i = TABS.indexOf(id); if (i < 0) return;
+  TABS.splice(i, 1);
+  if (FRAMES[id]) { FRAMES[id].remove(); delete FRAMES[id]; }   // closing the frame ends its live stream; the server drops to the light watch
+  if (ACTIVE === id) openTab(TABS[Math.min(i, TABS.length - 1)] || "welcome"); else { renderTabs(); saveTabs(); }
+  welcome();
+}
+function welcome() {
+  const n = SERVERS.length;
+  $("#wTitle").textContent = n ? "Open A Server" : (ME.role === "admin" ? "Add Your First Server" : "No Servers Yet");
+  $("#wText").textContent = n ? `${n} server${n > 1 ? "s" : ""} watched. Pick one to open it in a tab.` : (ME.role === "admin" ? "Pi Pilot signs in over SSH. Nothing is installed on the server." : "Ask an admin to add one.");
+  $("#wOpen").hidden = !n;
+}
+
+// ===================== server list (in the Pi Pilot menu) =====================
+function renderLauncher() {
+  const q = $("#lSearch").value.trim().toLowerCase();
+  const list = SERVERS.filter(s => !q || (s.name + " " + s.host + " " + s.os).toLowerCase().includes(q));
+  $("#lgrid").innerHTML = list.map(s => `<button class="amsrv ${s.online ? "" : "off"} ${s.watch ? "" : "paused"} ${ACTIVE === s.id ? "cur" : ""}" data-open="${esc(s.id)}">${dot(s)}<span class="lbody"><b>${esc(s.name)}</b><small>${esc(addr(s))} · ${brief(s)}</small></span>${bubble(s)}</button>`).join("")
+    || `<p class="amnone">${SERVERS.length ? "No server matches." : "No servers yet."}</p>`;
+  const on = SERVERS.filter(s => s.online).length;
+  $("#lCount").textContent = SERVERS.length ? `${on} of ${SERVERS.length} Online` : "";
+}
+$("#lSearch").addEventListener("input", renderLauncher);
+$("#lSearch").addEventListener("keydown", e => {
+  if (e.key === "Enter") { const c = $("#lgrid [data-open]"); if (c) { closeAll(); openTab(c.dataset.open); } }
+  if (e.key === "ArrowDown") { e.preventDefault(); $("#lgrid [data-open]")?.focus(); }
+});
+$("#lgrid").addEventListener("keydown", e => {
+  const b = e.target.closest("[data-open]"); if (!b || !["ArrowDown", "ArrowUp"].includes(e.key)) return;
+  e.preventDefault(); const n = e.key === "ArrowDown" ? b.nextElementSibling : b.previousElementSibling;
+  if (n) n.focus(); else if (e.key === "ArrowUp") $("#lSearch").focus();
+});
+
+// ===================== status =====================
+async function refreshServers() {
+  try { SERVERS = (await api("/api/app/servers")).servers; } catch { return; }
+  for (const id of [...TABS]) if (id !== "settings" && !byId(id)) closeTab(id);
+  renderTabs(); welcome();
+  if ($("#appMenu").classList.contains("on")) renderLauncher();
+  if (ACTIVE === "settings") renderServers();
+  $("#cntServers").textContent = SERVERS.length;
+}
+
+// ===================== App Settings =====================
+function goSec(id) {
+  $$("#setnav button").forEach(x => x.classList.toggle("on", x.dataset.sec === id));
+  document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+$("#setnav").addEventListener("click", e => { const b = e.target.closest("[data-sec]"); if (b) goSec(b.dataset.sec); });
+async function loadSettings() {
+  renderServers(); renderAccount();
+  try { SETTINGS = await api("/api/app/settings"); renderMonitoring(); } catch (e) { toast(e.message, "bad"); }
+  if (ME.role === "admin") {
+    api("/api/app/key").then(k => { $("#keyLine").textContent = k.line; $("#keyFp").textContent = `Fingerprint ${k.fingerprint}`; $("#keyAside").textContent = `On ${k.used_by} Server${k.used_by === 1 ? "" : "s"}`; }).catch(() => {});
+    loadUsers();
+  }
+}
+function renderServers() {
+  const on = SERVERS.filter(s => s.online).length;
+  $("#srvAside").textContent = `${SERVERS.length} Server${SERVERS.length === 1 ? "" : "s"} · ${on} Online`;
+  $("#aboutCount").textContent = `${SERVERS.length} server${SERVERS.length === 1 ? "" : "s"}`;
+  if (!SERVERS.length) { $("#srvBody").innerHTML = `<tr class="empty-row"><td colspan="7">No servers yet.</td></tr>`; return; }
+  $("#srvBody").innerHTML = SERVERS.map(s => {
+    const st = !s.watch ? `<span class="st off">Paused</span><small class="sub2">Not watched</small>`
+      : s.online ? `<span class="st ok">Online</span><small class="sub2">${[s.rtt != null ? s.rtt + " ms" : "", s.cpu != null ? `CPU ${Math.round(s.cpu)}%` : "", s.temp ? `${Math.round(s.temp)} °C` : "", s.alerts ? `${s.alerts} alert${s.alerts > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ")}</small>`
+      : `<span class="st bad">Offline</span><small class="sub2" data-tip="${esc(s.error || "")}">${s.down_since ? "Since " + clock(s.down_since) + " · " : ""}${esc((s.error || "Connecting").slice(0, 60))}</small>`;
+    return `<tr class="${s.online || !s.watch ? "" : "is-off"} ${s.watch ? "" : "watchoff"}"><td><span class="srow">${tile(s, "sm")}<span><b>${esc(s.name)}</b><small>${esc(s.os || "Linux")}</small></span></span></td>
+      <td class="mono">${esc(addr(s))}</td><td>${s.auth === "key" ? "Your Key" : "Pi Pilot Key"}</td><td class="${s.spa ? "" : "muted"}">${s.spa ? `On · ${esc((s.spa_cfg?.proto || "udp").toUpperCase())} ${esc(s.spa_cfg?.port || 62201)}` : "Off"}</td>
+      <td>${st}</td><td class="admin-only"><button class="switch" role="switch" aria-checked="${s.watch}" aria-label="Watch ${esc(s.name)}" data-watch="${esc(s.id)}"></button></td>
+      <td class="acts admin-only"><button class="link" data-open="${esc(s.id)}">Open</button><button class="iconbtn" data-smenu="${esc(s.id)}" aria-label="More for ${esc(s.name)}">${ico("dots")}</button></td></tr>`;
+  }).join("");
+}
+$("#srvBody").addEventListener("click", async e => {
+  const w = e.target.closest("[data-watch]");
+  if (w) {
+    const on = w.getAttribute("aria-checked") !== "true"; w.setAttribute("aria-checked", on);
+    try { await api(`/api/app/servers/${w.dataset.watch}`, { watch: on }); toast(on ? "Watching again" : "Watching paused: no readings, no alerts", "ok"); refreshServers(); }
+    catch (err) { toast(err.message, "bad"); w.setAttribute("aria-checked", !on); }
+    return;
+  }
+  const m = e.target.closest("[data-smenu]"); if (!m) return;
+  e.stopPropagation();
+  const s = byId(m.dataset.smenu);
+  rowMenu(m, [["edit", "Edit Connection…", "pencil"], ["rename", "Rename…", "pencil"], ["knock", "fwknop…", "key"], ["reconnect", "Reconnect Now", "refresh"], "-", ["remove", "Remove…", "trash", "danger"]], k => serverAction(s, k));
+});
+async function serverAction(s, k) {
+  if (k === "rename") {
+    gdlg({ title: `Rename ${s.name}`, html: `<label class="field"><span>Name</span><input class="search plainin" id="rnName" maxlength="40" value="${esc(s.name)}"></label>`, ok: "Rename",
+      run: async b => { await api(`/api/app/servers/${s.id}`, { name: $("#rnName", b).value }); toast("Renamed", "ok"); refreshServers(); } });
+  } else if (k === "reconnect") {
+    toast(`Connecting to ${s.name}…`);
+    try { const d = await api(`/api/app/servers/${s.id}/reconnect`, {}); toast(`${s.name} answered in ${d.rtt} ms`, "ok"); } catch (e) { toast(e.message, "bad"); }
+    refreshServers();
+  } else if (k === "edit") {
+    openAdd(s);
+  } else if (k === "knock") {
+    gdlg({ title: `fwknop For ${s.name}`, wide: true, ok: "Save",
+      html: `<p>Before every new connection Pi Pilot sends one signed fwknop packet, and the server's fwknopd opens SSH for it.</p>${spaBlock(s.spa_cfg, s.spa)}`,
+      run: async b => {
+        await api(`/api/app/servers/${s.id}`, { spa: readSpa(b) });
+        toast("Saved: used from the next connection", "ok"); refreshServers();
+      } });
+    wireSpa($("#gBody"));
+  } else if (k === "remove") {
+    gdlg({ title: `Remove ${s.name}?`, ok: "Remove", cls: "btn danger",
+      html: `<p>Pi Pilot stops watching it and forgets its settings, history and identity. Nothing else on the server changes.</p>${s.auth === "app" ? `<label class="ckline"><input type="checkbox" class="ck" id="rmKey" checked> <span>Also take Pi Pilot's key off the server</span></label>` : ""}`,
+      run: async b => {
+        const d = await api(`/api/app/servers/${s.id}/remove`, { remove_key: !!$("#rmKey", b)?.checked });
+        closeTab(s.id); toast(d.note || `${s.name} removed`, d.note && d.note.startsWith("Couldn't") ? "bad" : "ok"); refreshServers();
+      } });
+  }
+}
+// ---- monitoring choices ----
+const CHOICES = {
+  watch_rate: [[2, "Every 2 Seconds"], [5, "Every 5 Seconds"], [10, "Every 10 Seconds"], [30, "Every 30 Seconds"]],
+  open_rate: [[1, "Every Second"], [2, "Every 2 Seconds"], [5, "Every 5 Seconds"]],
+  health_min: [[1, "Every Minute"], [3, "Every 3 Minutes"], [5, "Every 5 Minutes"], [15, "Every 15 Minutes"]],
+  trust_days: [[0, "Never"], [7, "7 Days"], [30, "30 Days"]],
+  lock: [["5/15", "5 Tries, Then 15 Minutes"], ["3/30", "3 Tries, Then 30 Minutes"], ["10/5", "10 Tries, Then 5 Minutes"]],
+  stepup: [["risky", "Users, Keys, Firewall, Overclock, Servers"], ["all", "Every Change"]],
+};
+const label = (k, v) => (CHOICES[k].find(([x]) => String(x) === String(v)) || [v, String(v)])[1];
+function renderMonitoring() {
+  $$("[data-set]").forEach(b => { b.innerHTML = esc(label(b.dataset.set, SETTINGS[b.dataset.set])) + ico("chev"); });
+  $("#reopenSw").setAttribute("aria-checked", SETTINGS.reopen_tabs !== false);
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-set], [data-sec-set]"); if (!b) return;
+  e.stopPropagation();
+  const k = b.dataset.set || b.dataset.secSet, sec = !!b.dataset.secSet;
+  pick(b, CHOICES[k], (sec ? SEC : SETTINGS)[k], async v => {
+    try {
+      if (sec) { SEC = await api("/api/app/security", { [k]: k === "trust_days" ? +v : v }); renderSecurity(); }
+      else { SETTINGS = await api("/api/app/settings", { [k]: +v }); renderMonitoring(); }
+      toast("Saved", "ok");
+    } catch (err) { toast(err.message, "bad"); }
+  });
+});
+$("#reopenSw").addEventListener("click", async () => {
+  const on = $("#reopenSw").getAttribute("aria-checked") !== "true";
+  try { SETTINGS = await api("/api/app/settings", { reopen_tabs: on }); renderMonitoring(); } catch (e) { toast(e.message, "bad"); }
+});
+$("#keyCopy").addEventListener("click", async () => { (await copyText($("#keyLine").textContent)) ? toast("Copied", "ok") : toast("Couldn't copy: select the line and press Ctrl+C", "bad"); });
+
+// ---- my account ----
+function renderAccount() {
+  $("#acctAside").textContent = `${ME.user} · ${ME.role === "admin" ? "Admin" : "Read Only"}`;
+  $("#tsInfo").innerHTML = `<span class="st ok">On</span> · Authenticator app · ${ME.recovery_left} of 10 recovery codes left`;
+}
+function changePassword() {
+  gdlg({ title: "Change Password", ok: "Change Password",
+    html: `<p>Your other signed-in devices are signed out.</p><label class="field"><span>Current Password</span><input class="search plainin" type="password" id="cpOld" autocomplete="current-password"></label>
+      <label class="field"><span>New Password</span><input class="search plainin" type="password" id="cpNew" autocomplete="new-password" placeholder="At least 10 characters"></label>
+      <label class="field"><span>New Password Again</span><input class="search plainin" type="password" id="cpNew2" autocomplete="new-password"></label>`,
+    run: async b => {
+      if ($("#cpNew", b).value !== $("#cpNew2", b).value) throw new Error("The two new passwords don't match.");
+      await api("/api/auth/password", { current: $("#cpOld", b).value, new: $("#cpNew", b).value }); toast("Password changed", "ok");
+    } });
+}
+async function move2fa() {
+  let d;
+  try { d = await api("/api/auth/totp/new", {}); } catch (e) { if (e.message !== "Cancelled: no code entered") toast(e.message, "bad"); return; }
+  let val;
+  gdlg({ title: "Move Two-Step To A New Phone", wide: true, ok: "Verify And Switch",
+    html: `<p>Scan this with the authenticator app on your new phone, then enter the code it shows. Until then, your old phone keeps working.</p>
+      <div class="enrol"><div class="qr">${d.qr}</div><div><span class="flabel">Can't Scan? Type This Key</span><code class="secret">${esc(d.secret)}</code><span class="flabel">Account</span><span class="mono small">${esc(d.account)}</span></div></div>
+      <div class="field"><span>Code From The New Phone</span><div class="otp sm" id="mvOtp"></div></div>`,
+    run: async () => { const code = val(); if (code.length !== 6) throw new Error("Enter the 6-digit code."); await api("/api/auth/totp/verify", { code }); toast("Two-step sign-in moved to the new phone", "ok"); } });
+  val = otpBoxes($("#mvOtp"), () => $("#gOk").click());
+}
+$("#signOutOthers").addEventListener("click", () => gdlg({ title: "Sign Out Everywhere Else?", ok: "Sign Out Others", cls: "btn danger",
+  html: "<p>Every other browser and phone signed in as you has to sign in again. This one stays signed in.</p>",
+  run: async () => { await api("/api/auth/signout-everywhere", {}); toast("Other devices signed out", "ok"); } }));
+$("#signOut").addEventListener("click", async () => { await api("/api/auth/logout", {}).catch(() => {}); location.href = "/login"; });
+
+// ---- users ----
+async function loadUsers() {
+  try { const d = await api("/api/app/users"); USERS = d.users; SEC = d.settings; } catch (e) { toast(e.message, "bad"); return; }
+  renderUsers(); renderSecurity();
+}
+function renderSecurity() { $$("[data-sec-set]").forEach(b => { b.innerHTML = esc(label(b.dataset.secSet, SEC[b.dataset.secSet])) + ico("chev"); }); }
+const AV_COL = ["#e11d63", "#0ea5e9", "#8b5cf6", "#10b981", "#f97316", "#6366f1", "#14b8a6", "#ec4899"];
+const avColor = n => AV_COL[[...n].reduce((a, c) => a + c.charCodeAt(0), 0) % AV_COL.length];
+function renderUsers() {
+  $("#cntUsers").textContent = USERS.length;
+  $("#usersAside").textContent = `${USERS.length} User${USERS.length === 1 ? "" : "s"} · Two-Step Sign-In Required`;
+  $("#userBody").innerHTML = USERS.map(u => {
+    const role = u.role === "admin" ? `<span class="role admin">${ico("shield")}Admin</span>` : `<span class="role ro">${ico("eye")}Read Only</span>`;
+    const ts = u.totp ? `<span class="st ok">On</span><small class="sub2">Authenticator app · ${u.recovery_left} code${u.recovery_left === 1 ? "" : "s"} left</small>`
+      : `<span class="st warn">Not Set Up Yet</span><small class="sub2">${u.otp_exp ? `Sets it up at first sign-in · one-time password ends in ${Math.max(1, Math.round((u.otp_exp - Date.now() / 1000) / 3600))} h` : "Sets it up at next sign-in"}</small>`;
+    const last = u.last ? `${ago(u.last.t)}<small class="sub2">${esc(u.last.ua || "")}${u.last.ip ? " · " + esc(u.last.ip) : ""}</small>` : `<span class="muted">Never</span>`;
+    return `<tr class="${u.pending ? "is-pending" : ""}"><td><span class="srow"><span class="av" style="background:${avColor(u.name)}">${esc(u.name[0])}</span><span><b>${esc(u.name)}${u.me ? ' <em class="you">You</em>' : ""}</b><small class="dadded">Added ${ago(u.created).toLowerCase()}${u.created_by ? " by " + esc(u.created_by) : ""}</small><small class="mrole">${u.role === "admin" ? "Admin" : "Read Only"}</small></span></span></td>
+      <td>${role}</td><td>${ts}</td><td>${last}</td><td class="acts"><button class="iconbtn" data-umenu="${esc(u.name)}" aria-label="More for ${esc(u.name)}">${ico("dots")}</button></td></tr>`;
+  }).join("");
+}
+$("#userBody").addEventListener("click", e => {
+  const b = e.target.closest("[data-umenu]"); if (!b) return;
+  e.stopPropagation();
+  const u = USERS.find(x => x.name === b.dataset.umenu);
+  rowMenu(b, [["role", u.role === "admin" ? "Make Read Only" : "Make Admin", "shield", "", u.me], ["reset", "Reset Two-Step Sign-In…", "refresh", "", u.me || !u.totp],
+    ["otp", "New One-Time Password…", "key", "", u.me], ["signout", "Sign Out Everywhere", "logout"], "-", ["remove", "Remove User…", "trash", "danger", u.me]], k => userAction(u, k));
+});
+async function userAction(u, k) {
+  const base = `/api/app/users/${encodeURIComponent(u.name)}`;
+  try {
+    if (k === "role") { const role = u.role === "admin" ? "ro" : "admin"; await api(base + "/role", { role }); toast(`${u.name} is now ${role === "admin" ? "an admin" : "read only"}`, "ok"); }
+    else if (k === "signout") { await api(base + "/signout", {}); toast(`${u.name} signed out everywhere`, "ok"); }
+    else if (k === "reset") {
+      await gdlg({ title: `Reset ${u.name}'s Two-Step Sign-In?`, ok: "Reset", cls: "btn danger",
+        html: `<p>Their authenticator and recovery codes stop working and they're signed out. They set up a new authenticator at their next sign-in, with their password.</p>`,
+        run: async () => { await api(base + "/reset-2fa", {}); toast("Reset. They set it up at next sign-in.", "ok"); } });
+    } else if (k === "otp") {
+      await gdlg({ title: `New One-Time Password For ${u.name}?`, ok: "Make One",
+        html: `<p>Their current password stops working and they're signed out. The new one works once, for 24 hours, then they choose their own.</p>`,
+        run: async () => { const d = await api(base + "/one-time-password", {}); setTimeout(() => showOtp(u.name, d.password), 50); } });
+    } else if (k === "remove") {
+      await gdlg({ title: `Remove ${u.name}?`, ok: "Remove", cls: "btn danger", html: `<p>They're signed out everywhere and can't sign in again.</p>`,
+        run: async () => { await api(base + "/remove", {}); toast(`${u.name} removed`, "ok"); } });
+    }
+  } catch (e) { toast(e.message, "bad"); }
+  loadUsers();
+}
+function showOtp(name, pw) {
+  gdlg({ title: `${name}'s One-Time Password`, ok: "", cancel: "Done",
+    html: `<p>Give this to ${esc(name)}. It works once, for 24 hours, and isn't shown again.</p><div class="otppw"><code id="otpPw">${esc(pw)}</code><button class="btn sm" id="otpCopy">${ico("copy")}Copy</button></div>
+      <p class="hint" style="margin-top:12px">${ico("shield")}They set up two-step sign-in on their own phone right after.</p>` });
+  $("#otpCopy").onclick = async () => { (await copyText(pw)) ? toast("Copied", "ok") : toast("Couldn't copy: select it and press Ctrl+C", "bad"); };
+}
+$("#addUserBtn").addEventListener("click", () => {
+  gdlg({ title: "Add A User", ok: "Add User",
+    html: `<p>They sign in with this name and a one-time password, then set up two-step sign-in on their own phone.</p>
+      <label class="field"><span>User Name</span><input class="search plainin" id="nuName" placeholder="mira" autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="32"></label>
+      <div class="field"><span>Role</span><div class="rolepick"><label><input type="radio" name="nurole" value="ro" checked><span><b>Read Only</b><small>Sees everything, changes nothing.</small></span></label>
+      <label><input type="radio" name="nurole" value="admin"><span><b>Admin</b><small>Full control, including users.</small></span></label></div></div>`,
+    run: async b => {
+      const role = $("input[name=nurole]:checked", b).value, name = $("#nuName", b).value.trim().toLowerCase();
+      const d = await api("/api/app/users", { name, role }); loadUsers(); setTimeout(() => showOtp(name, d.password), 50);
+    } });
+});
+
+// ===================== Add Server =====================
+const ADD = { busy: false, job: null, fp: "", es: null };
+// ---------- fwknop (Single Packet Authorization) ----------
+// One block for Add Server and for a server's fwknop… dialog. Keys never come back from the server:
+// when they're saved already the fields stay blank, and blank means "keep the saved keys".
+function spaBlock(cfg, saved) {
+  const c = { port: 62201, proto: "udp", allow: "source", wait_ms: 1000, ...(cfg || {}) };
+  const fixed = !["source", "auto"].includes(c.allow);
+  const tab = (grp, v, label, on) => `<button type="button" data-${grp}="${v}" class="${on ? "on" : ""}">${label}</button>`;
+  const keyPh = saved ? "Saved · leave blank to keep" : "Paste or read from the QR";
+  return `<div class="adv spa" data-spa-root>
+    <div class="advhead"><span><b>fwknop</b><small>A signed packet opens SSH before every connect.</small></span><button type="button" class="switch" role="switch" aria-checked="${!!cfg?.on}" data-spa-sw aria-label="fwknop"></button></div>
+    <div class="advbody" data-spa-body ${cfg?.on ? "" : "hidden"}>
+      <div class="spaqr"><label class="btn sm filebtn">${ico("qr")}Read QR Image…<input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" data-spa-file hidden></label><span>Or paste a QR picture or the client settings anywhere in this box</span></div>
+      <p class="spamsg" data-spa-msg hidden></p>
+      <label class="field"><span>Key <small class="muted">KEY_BASE64</small></span><input class="search plainin mono" type="password" data-spa="key" autocomplete="off" spellcheck="false" placeholder="${keyPh}"></label>
+      <label class="field"><span>HMAC Key <small class="muted">HMAC_KEY_BASE64</small></span><input class="search plainin mono" type="password" data-spa="hmac" autocomplete="off" spellcheck="false" placeholder="${keyPh}"></label>
+      <div class="spagrid">
+        <label class="field"><span>Port</span><input class="search plainin mono" data-spa="port" value="${esc(c.port)}" inputmode="numeric"></label>
+        <div class="field"><span>Protocol</span><div class="tabs" data-spa-tabs="proto">${tab("v", "udp", "UDP", c.proto !== "tcp")}${tab("v", "tcp", "TCP", c.proto === "tcp")}</div></div>
+        <label class="field"><span>Then Wait <small class="muted">ms</small></span><input class="search plainin mono" data-spa="wait_ms" value="${esc(c.wait_ms)}" inputmode="numeric"></label>
+        <label class="field" data-tip="The port fwknopd opens. Blank means the SSH port; set it when a router forwards another port to SSH."><span>Opens Port</span><input class="search plainin mono" data-spa="open" value="${c.open ? esc(c.open) : ""}" placeholder="SSH" inputmode="numeric"></label>
+      </div>
+      <div class="field"><span>Open SSH For</span><div class="tabs" data-spa-tabs="allow">${tab("v", "source", "Packet Source", c.allow === "source")}${tab("v", "auto", "This App's Address", c.allow === "auto")}${tab("v", "ip", "Fixed Address", fixed)}</div></div>
+      <input class="search plainin mono" data-spa="ip" placeholder="e.g. 203.0.113.7" value="${fixed ? esc(c.allow) : ""}" ${fixed ? "" : "hidden"}>
+      <p class="hint">${ico("lock")}<span>Keys are kept with Pi Pilot in an owner-only file, never shown again. <b>Packet Source</b> suits servers on the internet; <b>This App's Address</b> suits your home network.</span></p>
+    </div></div>`;
+}
+function readSpa(root) {
+  const r = $("[data-spa-root]", root), v = k => ($(`[data-spa="${k}"]`, r)?.value || "").trim();
+  const tabv = g => $(`[data-spa-tabs="${g}"] .on`, r)?.dataset.v;
+  const allow = tabv("allow");
+  return { on: $("[data-spa-sw]", r).getAttribute("aria-checked") === "true", key: v("key"), hmac: v("hmac"),
+    port: +v("port") || 62201, proto: tabv("proto") || "udp", allow: allow === "ip" ? v("ip") : allow, wait_ms: +v("wait_ms") || 1000, open: v("open") };
+}
+// Client settings as the fwknop tools write them: "KEY_BASE64: …", a .fwknoprc stanza, or Fwknop2's QR text.
+function parseSpaText(t) {
+  const out = {}, pats = { key: /\bKEY_BASE64\s*[:=]?\s*([A-Za-z0-9+/=]+)/i, hmac: /\bHMAC_KEY_BASE64\s*[:=]?\s*([A-Za-z0-9+/=]+)/i,
+    port: /\bSPA_SERVER_PORT\s*[:=]?\s*(\d{1,5})/i, proto: /\bSPA_SERVER_PROTO\s*[:=]?\s*(udp|tcp)/i, ip: /\bALLOW_IP\s*[:=]?\s*((?:\d{1,3}\.){3}\d{1,3})/i, open: /\bACCESS\s*[:=]?\s*tcp\/(\d{1,5})/i };
+  // KEY_BASE64 also matches inside HMAC_KEY_BASE64, so take the key only from a match that isn't preceded by HMAC_
+  const km = [...t.matchAll(/(^|[^A-Z_])KEY_BASE64\s*[:=]?\s*([A-Za-z0-9+/=]+)/gi)][0]; if (km) out.key = km[2];
+  for (const [k, re] of Object.entries(pats)) { if (k === "key") continue; const m = t.match(re); if (m) out[k] = k === "proto" ? m[1].toLowerCase() : m[1]; }
+  return out;
+}
+let jsqrLoading = null;
+function loadJsQR() {
+  if (window.jsQR) return Promise.resolve(window.jsQR);
+  return jsqrLoading ||= new Promise((ok, bad) => { const sc = document.createElement("script"); sc.src = "/vendor/jsqr.js"; sc.onload = () => ok(window.jsQR); sc.onerror = () => { jsqrLoading = null; bad(new Error("Couldn't load the QR reader")); }; document.head.appendChild(sc); });
+}
+async function qrFromImage(file) {
+  if (!/^image\/(png|jpeg|webp|gif|bmp)$/.test(file.type)) throw new Error("Choose a PNG, JPEG, WebP, GIF or BMP picture");
+  if (file.size > 12 * 1048576) throw new Error("That picture is over 12 MB");
+  const [jsQR, bmp] = await Promise.all([loadJsQR(), createImageBitmap(file).catch(() => { throw new Error("That file isn't a picture this browser can read"); })]);
+  if (bmp.width * bmp.height > 60e6) throw new Error("That picture is too large");
+  for (const max of [1600, 900, 2400]) {   // a few sizes: small QR codes in big screenshots need more pixels
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height)), w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+    const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+    const cx = cv.getContext("2d", { willReadFrequently: true }); cx.fillStyle = "#fff"; cx.fillRect(0, 0, w, h); cx.drawImage(bmp, 0, 0, w, h);
+    const r = jsQR(cx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: "attemptBoth" });
+    if (r?.data) return r.data;
+  }
+  throw new Error("No QR code found in that picture");
+}
+function wireSpa(root) {
+  const r = $("[data-spa-root]", root), msg = $("[data-spa-msg]", r);
+  const say = (t, cls) => { msg.textContent = t; msg.className = "spamsg " + (cls || ""); msg.hidden = !t; };
+  $("[data-spa-sw]", r).onclick = e => { const v = e.currentTarget.getAttribute("aria-checked") !== "true"; e.currentTarget.setAttribute("aria-checked", v); $("[data-spa-body]", r).hidden = !v; };
+  $$("[data-spa-tabs]", r).forEach(g => g.addEventListener("click", e => { const b = e.target.closest("[data-v]"); if (!b) return; $$("[data-v]", g).forEach(x => x.classList.toggle("on", x === b)); if (g.dataset.spaTabs === "allow") { $('[data-spa="ip"]', r).hidden = b.dataset.v !== "ip"; if (b.dataset.v === "ip") $('[data-spa="ip"]', r).focus(); } }));
+  const fill = (text, from) => {
+    const d = parseSpaText(text || "");
+    if (!d.key && !d.hmac) { say(`${from} has no fwknop keys in it (looked for KEY_BASE64 and HMAC_KEY_BASE64).`, "bad"); return; }
+    if (d.key) $('[data-spa="key"]', r).value = d.key;
+    if (d.hmac) $('[data-spa="hmac"]', r).value = d.hmac;
+    if (d.port) $('[data-spa="port"]', r).value = d.port;
+    if (d.open) $('[data-spa="open"]', r).value = d.open;
+    if (d.proto) $(`[data-spa-tabs="proto"] [data-v="${d.proto}"]`, r).click();
+    if (d.ip) { $(`[data-spa-tabs="allow"] [data-v="ip"]`, r).click(); $('[data-spa="ip"]', r).value = d.ip; }
+    const got = [d.key && "Key", d.hmac && "HMAC Key", d.port && "Port", d.proto && "Protocol", d.open && "Opens Port", d.ip && "Address"].filter(Boolean);
+    say(`Filled from ${from}: ${got.join(", ")}.${d.hmac ? "" : " No HMAC key in it: enter that too."}`, d.hmac ? "ok" : "warn");
+  };
+  const fromImage = async f => { say("Reading the QR code…"); try { fill(await qrFromImage(f), "the QR code"); } catch (e) { say(e.message, "bad"); } };
+  $("[data-spa-file]", r).onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) fromImage(f); };
+  r.addEventListener("paste", e => {
+    const items = [...(e.clipboardData?.items || [])], img = items.find(i => i.kind === "file" && i.type.startsWith("image/"));
+    if (img) { e.preventDefault(); fromImage(img.getAsFile()); return; }
+    const t = e.clipboardData?.getData("text") || "";
+    if (/KEY_BASE64/i.test(t)) { e.preventDefault(); fill(t, "the pasted settings"); }
+  });
+}
+// With a server: the same window edits its connection (address, port, user, sign-in, fwknop).
+// Nothing is saved until the new details pass the same checks as adding a server.
+function openAdd(srv = null) {
+  if (ME.role !== "admin") return;
+  const f = $("#addScrim form"); f.reset(); ADD.edit = srv;
+  const first = srv ? "keep" : "password";
+  $('#authTabs [data-auth="keep"]').hidden = !srv;
+  $$("#authTabs button").forEach(b => b.classList.toggle("on", b.dataset.auth === first));
+  $$("[data-authpane]").forEach(p => p.classList.toggle("on", p.dataset.authpane === first));
+  $("#addTitle").textContent = srv ? `Edit Connection · ${srv.name}` : "Add A Server";
+  $("#addLead").textContent = srv ? "Change how Pi Pilot reaches this server. Its history and settings stay. Nothing is saved until the new details pass the test." : "Signs in over SSH. Nothing is installed on the server.";
+  $("#btnAdd").textContent = srv ? "Save Changes" : "Add Server";
+  if (srv) {
+    f.elements.name.value = srv.name; f.elements.host.value = srv.host; f.elements.port.value = srv.port || 22; f.elements.user.value = srv.user;
+    $("#keepText").textContent = srv.auth === "key" ? "Signs in with the private key you gave it." : "Signs in with Pi Pilot's own key.";
+  }
+  $("#spaAdd").innerHTML = spaBlock(srv ? srv.spa_cfg : null, !!(srv && srv.spa)); wireSpa($("#spaAdd"));
+  $("#addErr").hidden = true; ADD.fp = ""; ADD.ran = false; setBusy(false); idleTest();
+  $("#addScrim").classList.add("on"); setTimeout(() => $("#addScrim input[name=name]").focus(), 30);
+}
+// The test panel is always there, so running a test fills it in instead of growing the window.
+function idleTest() { if (ADD.ran) return; $("#testState").textContent = "Not Tested Yet"; $("#testState").className = ""; drawSteps(addBody(), {}); }
+function closeAdd() { if (ADD.es) ADD.es.close(); $("#addScrim").classList.remove("on"); }
+$("#addScrim").addEventListener("click", e => { if (e.target.closest("[data-close]") && !ADD.busy) closeAdd(); });
+$("#authTabs").addEventListener("click", e => { const b = e.target.closest("[data-auth]"); if (!b) return; $$("#authTabs button").forEach(x => x.classList.toggle("on", x === b)); $$("[data-authpane]").forEach(p => p.classList.toggle("on", p.dataset.authpane === b.dataset.auth)); });
+$("#keyFile").addEventListener("change", e => {
+  const f = e.target.files[0]; if (!f) return;
+  if (f.size > 16384) { toast("That file is too big to be a private key", "bad"); return; }
+  const r = new FileReader(); r.onload = () => { $("#addScrim textarea[name=key]").value = r.result; }; r.readAsText(f); e.target.value = "";
+});
+// any change to what was tested means the next Add checks the identity afresh
+// changing any detail after a test clears its result: it no longer applies
+function staleTest() { if (ADD.busy) return; ADD.ran = false; $("#addErr").hidden = true; idleTest(); }
+$("#addScrim form").addEventListener("input", e => { if (["host", "port"].includes(e.target.name)) ADD.fp = ""; staleTest(); });
+$("#addScrim form").addEventListener("click", e => { if (e.target.closest("[data-auth], [data-spa-sw], [data-spa-tabs] button")) setTimeout(staleTest); });
+function addBody() {
+  const f = $("#addScrim form"), v = Object.fromEntries(new FormData(f));
+  const auth = $("#authTabs .on").dataset.auth;
+  return { sid: ADD.edit ? ADD.edit.id : undefined, name: v.name, host: v.host, port: +v.port || 22, user: v.user, auth,
+    password: auth === "password" ? v.password : "", key: auth === "key" ? v.key : "", passphrase: auth === "key" ? v.passphrase : "",
+    spa: readSpa($("#spaAdd")), expect_fp: ADD.fp };
+}
+function setBusy(on) { ADD.busy = on; $("#btnTest").disabled = on; $("#btnAdd").disabled = on; $$("#addScrim input, #addScrim textarea").forEach(i => (i.disabled = on)); }
+const STEP_TEXT = b => ({ knock: b.spa?.on ? "Send the fwknop packet" : "fwknop", connect: `Reach ${b.host} port ${b.port}`, host: "Check the server's identity", signin: `Sign in as ${b.user}`,
+  key: b.auth === "password" ? "Add Pi Pilot's key, forget the password" : b.auth === "keep" ? "Keep the current key" : "Use your key", detect: "Find what's there" });
+function drawSteps(b, steps) {
+  // only checks that apply get a segment: no fwknop step when it's off, no key step when the current key is kept
+  const t = STEP_TEXT(b), st = k => (steps || {})[k] || { state: "wait" };
+  const keys = Object.keys(t).filter(k => !(k === "knock" && !b.spa?.on) && !(k === "key" && b.auth === "keep"));
+  $("#tsteps").innerHTML = keys.map(k => `<i class="${st(k).state}" data-tip="${esc(t[k])}${st(k).text ? " · " + esc(st(k).text) : ""}"></i>`).join("");
+  const done = keys.filter(k => ["ok", "warn", "skip", "fail"].includes(st(k).state)).length, cur = keys.find(k => st(k).state === "run");
+  const warn = keys.find(k => st(k).state === "warn");
+  ADD.warn = warn ? st(warn).text || t[warn] : "";
+  $("#testCount").textContent = ADD.ran ? `${done} / ${keys.length}` : "";
+  if (cur) { $("#testState").textContent = t[cur] + "…"; $("#testState").className = ""; }
+}
+async function runAdd(save) {
+  const b = addBody();
+  $("#addErr").hidden = true;
+  if (!b.host.trim() || !b.user.trim()) { $("#addErr").textContent = "Enter the address and the user name."; $("#addErr").hidden = false; return; }
+  setBusy(true); ADD.ran = true;
+  if (innerWidth < 980) requestAnimationFrame(() => $("#testBox").scrollIntoView({ block: "nearest", behavior: "smooth" })); $("#testTitle").textContent = save ? (b.sid ? "Saving" : "Adding") : "Connection Test"; $("#testState").textContent = save ? (b.sid ? "Saving…" : "Adding…") : "Testing…"; drawSteps(b, {});
+  let job;
+  try { job = (await api(save ? "/api/app/servers" : "/api/app/servers/test", b)).job; }
+  catch (e) { setBusy(false); $("#testState").textContent = "Didn't work"; if (e.message !== "Cancelled: no code entered") { $("#addErr").textContent = e.message; $("#addErr").hidden = false; } return; }
+  await new Promise(res => {
+    const es = ADD.es = new EventSource(`/api/app/jobs/${encodeURIComponent(job)}`);
+    const upd = p => { if (p && p.steps) drawSteps(b, p.steps); if (p && p.fp) ADD.fp = p.fp; };
+    es.addEventListener("info", m => upd(JSON.parse(m.data).progress));
+    es.addEventListener("progress", m => upd(JSON.parse(m.data)));
+    es.addEventListener("done", m => {
+      es.close(); ADD.es = null; const d = JSON.parse(m.data); upd(d.progress); setBusy(false);
+      if (d.state === "ok") {
+        $("#testState").textContent = save ? (b.sid ? "Saved" : "Added") : ADD.warn ? `Works · ${ADD.warn}` : (b.sid ? "All good · ready to save" : "All good · ready to add");
+        $("#testState").className = ADD.warn ? "warn" : "ok"; $("#testState").dataset.tip = $("#testState").textContent;
+        if (save && b.sid) { closeAdd(); toast(`${b.name || b.host}: new connection details saved. Reconnecting.`, "ok"); refreshServers(); }
+        else if (save) { closeAdd(); toast(`${b.name || b.host} added. Watching starts now.`, "ok"); refreshServers().then(() => { if (d.result && d.result.id) openTab(d.result.id); }); }
+      } else { $("#testState").textContent = "Didn't work"; $("#addErr").textContent = d.error || "Failed"; $("#addErr").hidden = false; }
+      res();
+    });
+    es.onerror = () => { if (es.readyState === 2) { setBusy(false); res(); } };
+  });
+}
+$("#btnTest").addEventListener("click", () => runAdd(false));
+$("#addScrim form").addEventListener("submit", e => { e.preventDefault(); runAdd(true); });
+
+// ===================== start =====================
+(async () => {
+  try { ME = await api("/api/auth/state"); } catch { return; }
+  if (ME.stage !== "full") { location.href = "/login"; return; }
+  document.body.classList.toggle("admin", ME.role === "admin");
+  document.body.classList.toggle("ro", ME.role !== "admin");
+  const letter = (ME.user || "?")[0].toUpperCase();
+  $("#whoAv").textContent = letter; $("#mAv").textContent = letter;
+  $("#whoAv").style.background = $("#mAv").style.background = avColor(ME.user);
+  $("#mName").textContent = ME.user; $("#mRole").textContent = ME.role === "admin" ? "Admin" : "Read Only";
+  $("#whoBtn").dataset.tip = `${ME.user} · ${ME.role === "admin" ? "Admin" : "Read Only"}`;
+  syncTheme();
+  try { SETTINGS = await api("/api/app/settings"); } catch { /* defaults */ }
+  await refreshServers();
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("pp-tabs") || "{}"); } catch { /* none */ }
+  const want = SETTINGS.reopen_tabs !== false ? (saved.tabs || []).filter(id => id === "settings" || byId(id)) : [];
+  want.forEach(id => { if (!TABS.includes(id)) TABS.push(id); });
+  const first = (want.includes(saved.active) && saved.active) || want[0] || (SERVERS[0] && SERVERS[0].id) || (ME.role === "admin" ? "settings" : "welcome");
+  if (!SERVERS.length && ME.role === "admin") openTab("welcome"); else openTab(first);
+  setInterval(refreshServers, 5000);
+})();

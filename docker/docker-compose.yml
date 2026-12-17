@@ -1,0 +1,29 @@
+# Pi Pilot - paste this into Portainer: Stacks > Add stack > Web editor, or run:  docker compose up -d
+# The image is public on ghcr.io: no registry login needed.
+# First visit: http://<docker-host>:8770. Enter the setup code from  docker logs pi-pilot, create your admin user,
+# set up two-step sign-in, then add servers in App Settings (this Docker host included).
+
+services:
+  pi-pilot:
+    image: ghcr.io/saugatadatta/pi-pilot:latest
+    container_name: pi-pilot          # Pi Pilot protects a container with this name from being stopped or removed from its own page
+    restart: unless-stopped
+    init: true                        # passes the stop signal to Python, so it shuts down cleanly
+    # On the host's own network: Pi Pilot reaches this host's SSH and other servers directly; the page is on port 8770.
+    # Docker Desktop (Windows, Mac) without host networking switched on: remove this line and use
+    #   ports:
+    #     - "8770:8770"
+    network_mode: host
+    environment:
+      TZ: UTC                         # your time zone, e.g. Europe/Berlin, for times in logs
+    volumes:
+      - pi-pilot-data:/data           # its own SSH key, users, sessions, servers and their settings and history (back it up)
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+volumes:
+  pi-pilot-data:

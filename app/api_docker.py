@@ -1,0 +1,306 @@
+"""Containers: list, actions, logs, image pulls with real byte progress
+(Docker Engine API over the socket, via curl on the Pi), clean-up, networks."""
+import asyncio
+import json
+import re
+import time
+
+from host import host, q, HostError, mask_cmd
+from jobs import jobs
+from web import HTTPError, SSE, Stream, json_response
+
+NAME_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
+SHELLS = ["/bin/bash", "/bin/sh", "/bin/ash", "/bin/zsh", "/busybox/sh"]
+SECRET_RX = re.compile(r"(pass|secret|token|key|auth|credential|cookie|pwd|server_user|smtp_user|_user$|username|api_id|access)", re.I)
+
+
+async def inspect_all():
+    r = await host.run("ids=$(docker ps -aq); [ -n \"$ids\" ] && docker inspect $ids || echo '[]'", timeout=25)
+    if not r.ok:
+        raise HTTPError(502, "Docker isn't answering: " + (r.err or r.out).strip()[:200])
+    try:
+        return json.loads(r.out or "[]")
+    except ValueError as e:
+        raise HTTPError(502, "Couldn't read docker inspect") from e
+
+
+def summarize(c):
+    st = c.get("State", {})
+    cfg = c.get("Config", {})
+    hc = c.get("HostConfig", {})
+    nets = c.get("NetworkSettings", {}).get("Networks", {}) or {}
+    ports = []
+    for cport, binds in (c.get("NetworkSettings", {}).get("Ports") or {}).items():
+        for bnd in binds or []:
+            if bnd.get("HostIp") in ("", "0.0.0.0"):
+                ports.append({"host": int(bnd["HostPort"]), "container": cport})
+    seen, uniq = set(), []
+    for p in ports:
+        if p["host"] not in seen:
+            seen.add(p["host"]); uniq.append(p)
+    health = (st.get("Health") or {}).get("Status")
+    rp = hc.get("RestartPolicy", {}) or {}
+    labels = cfg.get("Labels") or {}
+    return {
+        "id": c["Id"], "name": c["Name"].lstrip("/"), "image": cfg.get("Image", ""), "image_id": c.get("Image", ""),
+        "state": st.get("Status", ""), "health": health, "restarts": c.get("RestartCount", 0),
+        "started": st.get("StartedAt"), "finished": st.get("FinishedAt"), "exit": st.get("ExitCode"),
+        "created": c.get("Created"), "policy": rp.get("Name") or "no",
+        "networks": {k: v.get("IPAddress") or "" for k, v in nets.items()}, "netmode": hc.get("NetworkMode", ""),
+        "ports": sorted(uniq, key=lambda p: p["host"]), "mounts": len(c.get("Mounts") or []),
+        "env": len(cfg.get("Env") or []), "mem_limit": hc.get("Memory", 0), "cpus": (hc.get("NanoCpus") or 0) / 1e9,
+        "log": (hc.get("LogConfig") or {}).get("Type", ""), "log_opts": (hc.get("LogConfig") or {}).get("Config") or {},
+        "compose": labels.get("com.docker.compose.project"), "service": labels.get("com.docker.compose.service"),
+        "cmd": mask_cmd(" ".join(cfg.get("Cmd") or [])), "watchtower_schedule": next((e.split("=", 1)[1] for e in cfg.get("Env") or [] if e.startswith("WATCHTOWER_SCHEDULE=")), None),
+    }
+
+
+async def check_name(name):
+    if not NAME_RX.match(name):
+        raise HTTPError(400, "Bad container name")
+    r = await host.run("docker ps -a --format '{{.Names}}'", timeout=15)
+    if name not in r.out.split():
+        raise HTTPError(404, f"No container called {name}")
+
+
+def register(app):
+    @app.route("GET", "/api/containers")
+    async def containers(req):
+        data = await inspect_all()
+        r = await host.run("docker version --format '{{.Server.Version}}'; docker images -q | sort -u | wc -l; "
+                           "docker system df --format '{{json .}}'", timeout=20)
+        lines = r.out.splitlines()
+        df = []
+        for ln in lines[2:]:
+            try:
+                df.append(json.loads(ln))
+            except ValueError:
+                pass
+        return json_response({"version": lines[0] if lines else "", "images": int(lines[1]) if len(lines) > 1 and lines[1].strip().isdigit() else 0,
+                              "df": df, "containers": [summarize(c) for c in data]})
+
+    @app.route("GET", "/api/containers/{name}/inspect")
+    async def inspect(req):
+        name = req.params["name"]
+        await check_name(name)
+        r = await host.run(f"docker inspect {q(name)}", timeout=15, check=True)
+        d = json.loads(r.out)[0]
+        env = d.get("Config", {}).get("Env") or []
+        d["Config"]["Env"] = [e.split("=", 1)[0] + "=••••••" if SECRET_RX.search(e.split("=", 1)[0]) else e for e in env]
+        return json_response(d)
+
+    @app.route("GET", "/api/containers/{name}/shells")
+    async def shells(req):
+        """Which shells exist inside the container. Checked through the Docker API's file
+        stat, so it works even in images with no shell or tools at all."""
+        name = req.params["name"]
+        await check_name(name)
+        paths = " ".join(SHELLS)
+        r = await host.run(
+            f"for p in {paths}; do printf '%s %s\\n' \"$p\" \"$(curl -s -o /dev/null -w '%{{http_code}}' -I "
+            f"--unix-socket /var/run/docker.sock \"http://localhost/containers/{name}/archive?path=$p\")\"; done; "
+            f"echo ---; docker inspect -f '{{{{.State.Running}}}} {{{{.Config.User}}}}' {q(name)}", timeout=20)
+        found, _, info = r.out.partition("---")
+        codes = dict(ln.split() for ln in found.strip().splitlines() if len(ln.split()) == 2)
+        running, _, user = info.strip().partition(" ")
+        return json_response({"shells": [{"path": p, "found": codes.get(p) == "200"} for p in SHELLS],
+                              "running": running == "true", "user": user.strip()})
+
+    @app.route("GET", "/api/containers/{name}/stats")
+    async def stats(req):
+        name = req.params["name"]
+        await check_name(name)
+        r = await host.run(f"docker stats --no-stream --format '{{{{json .}}}}' {q(name)}", timeout=20, check=True)
+        return json_response(json.loads(r.out.strip().splitlines()[-1]))
+
+    @app.route("POST", "/api/containers/{name}/{act}")
+    async def act(req):
+        name, act_ = req.params["name"], req.params["act"]
+        await check_name(name)
+        if name == "pi-pilot" and act_ in ("stop", "pause", "remove"):
+            raise HTTPError(403, "That would switch Pi Pilot itself off")
+        cmds = {"start": "docker start", "stop": "docker stop", "restart": "docker restart", "pause": "docker pause",
+                "unpause": "docker unpause", "remove": "docker rm -f"}
+        if act_ in cmds:
+            r = await host.run(f"{cmds[act_]} {q(name)}", timeout=90)
+            if not r.ok:
+                raise HTTPError(400, (r.err or r.out).strip())
+            return json_response({"ok": True})
+        if act_ == "recreate":
+            job = jobs.start("recreate", f"Recreate {name}", lambda j: recreate(j, name), unique=False)
+            return json_response({"job": job.id})
+        if act_ == "policy":
+            b = await req.json()
+            pol = b.get("policy")
+            if pol not in ("no", "always", "unless-stopped", "on-failure"):
+                raise HTTPError(400, "Unknown restart policy")
+            await host.run(f"docker update --restart={pol} {q(name)}", timeout=20, check=True, what="Restart policy")
+            return json_response({"ok": True})
+        raise HTTPError(400, "Unknown action")
+
+    async def recreate(job, name):
+        # Watchtower knows how to recreate a container with its exact settings on a newer image.
+        job.log(f"Recreating {name} with its current settings and the newest local image")
+        img = "nickfedor/watchtower:latest"
+        chk = await host.run(f"docker image inspect {img} >/dev/null 2>&1 && echo Y || echo N", timeout=15)
+        if "Y" not in chk.out:
+            img = "containrrr/watchtower:latest"
+        proc = await host.process(f"docker run --rm -v /var/run/docker.sock:/var/run/docker.sock {img} "
+                                  f"--run-once --no-pull --include-stopped --cleanup=false {q(name)} 2>&1")
+        try:
+            async for ln in proc.lines():
+                job.log(ln)
+            rc = await proc.wait()
+        finally:
+            proc.close()
+        if rc not in (0, None):
+            raise HostError(f"watchtower exited with {rc}")
+        st = await host.run(f"docker inspect -f '{{{{.State.Status}}}} {{{{.Created}}}}' {q(name)}", timeout=15)
+        job.log("Now: " + st.out.strip())
+        return {"state": st.out.strip()}
+
+    # ---------------- logs ----------------
+    @app.route("GET", "/api/containers/{name}/logs")
+    async def logs(req):
+        name = req.params["name"]
+        await check_name(name)
+        tail = int(req.query.get("tail", "200"))
+
+        async def gen():
+            proc = await host.process(f"docker logs -t --tail {min(tail, 2000)} -f {q(name)} 2>&1")
+            try:
+                async for ln in proc.lines():
+                    yield "line", ln
+                yield "end", ""
+            finally:
+                proc.close()
+        return SSE(gen())
+
+    @app.route("GET", "/api/containers/{name}/logs.txt")
+    async def logs_file(req):
+        name = req.params["name"]
+        await check_name(name)
+
+        async def gen():
+            proc = await host.process(f"docker logs -t --tail 20000 {q(name)} 2>&1")
+            try:
+                while True:
+                    b = await proc.read()
+                    if not b:
+                        break
+                    yield b
+            finally:
+                proc.close()
+        return Stream(gen(), "text/plain; charset=utf-8", f"{name}-{time.strftime('%Y%m%d-%H%M')}.log")
+
+    # ---------------- images ----------------
+    @app.route("POST", "/api/images/pull")
+    async def pull(req):
+        b = await req.json()
+        names = b.get("names") or []
+        data = [summarize(c) for c in await inspect_all()]
+        if names:
+            data = [c for c in data if c["name"] in names]
+        images = []
+        for c in data:
+            if c["image"] and c["image"] not in [i["image"] for i in images] and not c["image"].startswith("sha256:"):
+                images.append({"image": c["image"], "names": [c["name"]], "old": c["image_id"]})
+            elif c["image"]:
+                next(i for i in images if i["image"] == c["image"])["names"].append(c["name"])
+        if not images:
+            raise HTTPError(400, "Nothing to pull")
+        job = jobs.start("pull", "Pull latest images", lambda j: do_pull(j, images), meta={"images": images})
+        return json_response({"job": job.id})
+
+    async def do_pull(job, images):
+        items = [{"image": i["image"], "names": i["names"], "stage": "wait", "total": 0, "dl": 0, "ex": 0, "speed": 0.0, "fresh": None}
+                 for i in images]
+        job.set(items=items)
+        for it, src in zip(items, images):
+            ref = it["image"]
+            repo, tag = (ref.rsplit(":", 1) if ":" in ref.split("/")[-1] else (ref, "latest"))
+            it["stage"] = "check"
+            job.set(items=items)
+            url = f"http://localhost/v1.41/images/create?fromImage={repo}&tag={tag}"
+            proc = await host.process(f"curl -sS -N --unix-socket /var/run/docker.sock -X POST {q(url)}")
+            layers = {}
+            last_t, last_b = time.monotonic(), 0
+            status_line = ""
+            try:
+                async for ln in proc.lines():
+                    try:
+                        ev = json.loads(ln)
+                    except ValueError:
+                        continue
+                    if ev.get("error"):
+                        raise HostError(ev["error"])
+                    lid, st, pd = ev.get("id"), ev.get("status", ""), ev.get("progressDetail") or {}
+                    if st.startswith("Status:") or st.startswith("Digest:"):
+                        status_line = st if st.startswith("Status:") else status_line
+                        job.log(f"{ref}: {st}")
+                        continue
+                    if not lid or lid == tag:
+                        continue
+                    L = layers.setdefault(lid, {"total": 0, "dl": 0, "ex": 0})
+                    if st == "Downloading" and pd.get("total"):
+                        L["total"], L["dl"] = pd["total"], pd.get("current", 0)
+                        it["stage"] = "dl"
+                    elif st in ("Download complete", "Verifying Checksum"):
+                        L["dl"] = L["total"]
+                    elif st == "Extracting" and pd.get("total"):
+                        L["total"] = L["total"] or pd["total"]
+                        L["dl"] = L["total"]
+                        L["ex"] = pd.get("current", 0)
+                        it["stage"] = "ex"
+                    elif st == "Pull complete":
+                        L["dl"] = L["ex"] = L["total"]
+                    elif st == "Already exists":
+                        layers.pop(lid, None)
+                    it["total"] = sum(x["total"] for x in layers.values())
+                    it["dl"] = sum(x["dl"] for x in layers.values())
+                    it["ex"] = sum(x["ex"] for x in layers.values())
+                    now = time.monotonic()
+                    if now - last_t >= 0.5:
+                        moved = (it["ex"] if it["stage"] == "ex" else it["dl"])
+                        it["speed"] = max(0.0, (moved - last_b) / (now - last_t))
+                        last_t, last_b = now, moved
+                        job.set(items=items)
+                await proc.wait()
+            finally:
+                proc.close()
+            it["fresh"] = "Downloaded newer image" in status_line
+            it["stage"] = "done" if it["fresh"] else "same"
+            it["dl"] = it["ex"] = it["total"]
+            job.log(f"{ref}: {'newer image downloaded' if it['fresh'] else 'already up to date'}")
+            job.set(items=items)
+        fresh = [i for i in items if i["fresh"]]
+        return {"fresh": [n for i in fresh for n in i["names"]], "bytes": sum(i["total"] for i in fresh)}
+
+    @app.route("GET", "/api/images/unused")
+    async def unused(req):
+        r = await host.run("docker system df --format '{{json .}}'", timeout=20, check=True)
+        for ln in r.out.splitlines():
+            d = json.loads(ln)
+            if d.get("Type") == "Images":
+                return json_response({"reclaimable": d.get("Reclaimable"), "size": d.get("Size"), "total": d.get("TotalCount"), "active": d.get("Active")})
+        return json_response({})
+
+    @app.route("POST", "/api/images/prune")
+    async def prune(req):
+        r = await host.run("docker image prune -a -f", timeout=300, check=True, what="Remove images")
+        m = re.search(r"Total reclaimed space:\s*(.+)", r.out)
+        return json_response({"ok": True, "freed": m.group(1).strip() if m else "0B", "out": r.out[-2000:]})
+
+    # ---------------- networks ----------------
+    @app.route("GET", "/api/docker/networks")
+    async def networks(req):
+        r = await host.run("ids=$(docker network ls -q); [ -n \"$ids\" ] && docker network inspect $ids || echo '[]'", timeout=20, check=True)
+        out = []
+        for n in json.loads(r.out):
+            cfg = (n.get("IPAM") or {}).get("Config") or []
+            opts = n.get("Options") or {}
+            br = opts.get("com.docker.network.bridge.name") or ("br-" + n["Id"][:12] if n.get("Driver") == "bridge" else "")
+            out.append({"name": n["Name"], "driver": n.get("Driver"), "subnet": cfg[0].get("Subnet") if cfg else "",
+                        "gateway": cfg[0].get("Gateway") if cfg else "", "bridge": br, "internal": n.get("Internal"),
+                        "containers": [{"name": v.get("Name"), "ip": (v.get("IPv4Address") or "").split("/")[0]} for v in (n.get("Containers") or {}).values()]})
+        return json_response({"networks": out})

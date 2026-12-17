@@ -1,0 +1,248 @@
+"""A small asyncio HTTP/1.1 server: JSON API, static files, Server-Sent Events
+and streamed downloads. Standard library only."""
+import asyncio
+import json
+import logging
+import mimetypes
+import os
+import re
+import time
+import urllib.parse
+
+log = logging.getLogger("pipilot.web")
+MAX_BODY = 2 * 1024 * 1024          # JSON bodies
+MAX_UPLOAD = 4 * 1024 * 1024 * 1024  # backup uploads stream to disk
+
+SEC_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "SAMEORIGIN",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                               "img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'",
+    "Cache-Control": "no-store",
+}
+PAGES = {"/": "/shell.html", "": "/shell.html", "/app": "/index.html", "/login": "/login.html",
+         "/index.html": "/404", "/shell.html": "/404", "/login.html": "/404"}
+PUBLIC = ("/login", "/login.js", "/login.css", "/app.css", "/favicon.svg", "/theme.js")
+REASONS = {200: "OK", 204: "No Content", 302: "Found", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
+           404: "Not Found", 405: "Method Not Allowed", 409: "Conflict", 413: "Payload Too Large",
+           429: "Too Many Requests", 500: "Internal Server Error", 502: "Bad Gateway", 503: "Service Unavailable"}
+
+
+class HTTPError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+class Request:
+    def __init__(self, method, path, query, headers, reader, peer):
+        self.method, self.path, self.query, self.headers = method, path, query, headers
+        self.reader, self.peer = reader, peer
+        self.params = {}
+        self.session = None
+        self._body = None
+
+    @property
+    def cookies(self):
+        out = {}
+        for part in self.headers.get("cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k:
+                out[k] = v
+        return out
+
+    @property
+    def client_ip(self):
+        return self.peer[0] if self.peer else ""
+
+    async def body(self, limit=MAX_BODY):
+        if self._body is None:
+            n = int(self.headers.get("content-length", "0") or 0)
+            if n > limit:
+                raise HTTPError(413, "Request too large")
+            self._body = await self.reader.readexactly(n) if n else b""
+        return self._body
+
+    async def json(self):
+        raw = await self.body()
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+        except ValueError as e:
+            raise HTTPError(400, "Invalid JSON") from e
+        if not isinstance(data, dict):
+            raise HTTPError(400, "Expected a JSON object")
+        return data
+
+
+class Response:
+    def __init__(self, status=200, body=b"", ctype="application/json", headers=None):
+        self.status, self.body, self.ctype = status, body, ctype
+        self.headers = headers or {}
+
+
+def json_response(data, status=200, headers=None):
+    return Response(status, json.dumps(data, separators=(",", ":"), default=str).encode(), "application/json", headers)
+
+
+class SSE:
+    """Returned by a handler that streams events; `gen` is an async generator of (event, data)."""
+    def __init__(self, gen):
+        self.gen = gen
+
+
+class Stream:
+    """Returned by a handler that streams a download; `gen` yields bytes."""
+    def __init__(self, gen, ctype="application/octet-stream", filename=None):
+        self.gen, self.ctype, self.filename = gen, ctype, filename
+
+
+class App:
+    def __init__(self, static_dir):
+        self.routes = []
+        self.static_dir = static_dir
+        self.middleware = None
+
+    def route(self, method, pattern, auth=True):
+        rx = re.compile("^" + re.sub(r"\{(\w+)\}", r"(?P<\1>[^/]+)", pattern) + "$")
+
+        def deco(fn):
+            self.routes.append((method, rx, fn, auth))
+            return fn
+        return deco
+
+    async def handle(self, reader, writer):
+        peer = writer.get_extra_info("peername")
+        try:
+            line = await asyncio.wait_for(reader.readline(), 30)
+            if not line:
+                return
+            try:
+                method, target, _ = line.decode("latin-1").split(" ", 2)
+            except ValueError:
+                return
+            headers = {}
+            while True:
+                h = await asyncio.wait_for(reader.readline(), 30)
+                if h in (b"\r\n", b"\n", b""):
+                    break
+                k, _, v = h.decode("latin-1").partition(":")
+                headers[k.strip().lower()] = v.strip()
+                if len(headers) > 100:
+                    return
+            u = urllib.parse.urlsplit(target)
+            path = urllib.parse.unquote(u.path)
+            query = dict(urllib.parse.parse_qsl(u.query))
+            req = Request(method, path, query, headers, reader, peer)
+            t0 = time.monotonic()
+            try:
+                try:
+                    res = await self.dispatch(req)
+                except Exception as e:  # noqa: BLE001
+                    if type(e).__name__ == "HostError":
+                        raise HTTPError(502, str(e)) from e
+                    raise
+            except HTTPError as e:
+                res = json_response({"error": e.message}, e.status)
+            except Exception as e:  # noqa: BLE001
+                log.exception("handler error on %s %s", method, path)
+                res = json_response({"error": f"{type(e).__name__}: {e}"}, 500)
+            await self.send(writer, req, res)
+            if not isinstance(res, (SSE, Stream)):
+                log.debug("%s %s %s %.0fms", method, path, getattr(res, "status", "-"), (time.monotonic() - t0) * 1000)
+        except (asyncio.TimeoutError, ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            try:
+                writer.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def dispatch(self, req):
+        for method, rx, fn, auth in self.routes:
+            m = rx.match(req.path)
+            if m and method == req.method:
+                req.params = m.groupdict()
+                if self.middleware:
+                    r = await self.middleware(req, auth)
+                    if r is not None:
+                        return r
+                return await fn(req)
+        if req.method == "GET" and not req.path.startswith("/api/"):
+            if self.middleware:
+                r = await self.middleware(req, req.path not in PUBLIC)
+                if r is not None:
+                    return r
+            return self.static(req.path)
+        if any(rx.match(req.path) for _, rx, _, _ in self.routes):
+            raise HTTPError(405, "Method not allowed")
+        raise HTTPError(404, "Not found")
+
+    def static(self, path):
+        path = PAGES.get(path, path)
+        full = os.path.realpath(os.path.join(self.static_dir, path.lstrip("/")))
+        root = os.path.realpath(self.static_dir)
+        if not full.startswith(root + os.sep) or not os.path.isfile(full):
+            raise HTTPError(404, "Not found")
+        with open(full, "rb") as f:
+            data = f.read()
+        ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript",):
+            ctype += "; charset=utf-8"
+        return Response(200, data, ctype)
+
+    async def send(self, writer, req, res):
+        if isinstance(res, SSE):
+            head = ["HTTP/1.1 200 OK", "Content-Type: text/event-stream; charset=utf-8", "Cache-Control: no-store",
+                    "Connection: keep-alive", "X-Accel-Buffering: no"]
+            writer.write(("\r\n".join(head + [f"{k}: {v}" for k, v in SEC_HEADERS.items() if k != "Cache-Control"]) + "\r\n\r\n").encode())
+            await writer.drain()
+            last = time.monotonic()
+            agen = res.gen
+            try:
+                while True:
+                    try:
+                        ev, data = await asyncio.wait_for(agen.__anext__(), 15)
+                    except asyncio.TimeoutError:
+                        writer.write(b": ping\n\n")
+                        await writer.drain()
+                        continue
+                    except StopAsyncIteration:
+                        break
+                    payload = data if isinstance(data, str) else json.dumps(data, separators=(",", ":"), default=str)
+                    msg = (f"event: {ev}\n" if ev else "") + "".join(f"data: {ln}\n" for ln in payload.split("\n")) + "\n"
+                    writer.write(msg.encode())
+                    await writer.drain()
+                    last = time.monotonic()
+            except (ConnectionError, asyncio.CancelledError):
+                pass
+            finally:
+                try:
+                    await agen.aclose()
+                except Exception:  # noqa: BLE001
+                    pass
+            return
+        if isinstance(res, Stream):
+            head = ["HTTP/1.1 200 OK", f"Content-Type: {res.ctype}", "Connection: close"]
+            if res.filename:
+                head.append(f'Content-Disposition: attachment; filename="{res.filename}"')
+            writer.write(("\r\n".join(head + [f"{k}: {v}" for k, v in SEC_HEADERS.items()]) + "\r\n\r\n").encode())
+            try:
+                async for chunk in res.gen:
+                    writer.write(chunk)
+                    await writer.drain()
+            except (ConnectionError, asyncio.CancelledError):
+                pass
+            return
+        body = res.body if isinstance(res.body, bytes) else str(res.body).encode()
+        head = [f"HTTP/1.1 {res.status} {REASONS.get(res.status, 'OK')}", f"Content-Type: {res.ctype}",
+                f"Content-Length: {len(body)}", "Connection: close"]
+        hdrs = dict(SEC_HEADERS)
+        hdrs.update(res.headers)
+        lines = []
+        for k, v in hdrs.items():
+            lines += [f"{k}: {x}" for x in v] if isinstance(v, (list, tuple)) else [f"{k}: {v}"]
+        writer.write(("\r\n".join(head + lines) + "\r\n\r\n").encode() + body)
+        await writer.drain()

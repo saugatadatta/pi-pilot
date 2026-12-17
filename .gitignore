@@ -1,0 +1,13 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Never commit Pi Pilot's data: its SSH key, users, sessions and servers live in the data folder
+data/
+*.key
+*.pem
+id_ed25519*
+setup_code
+.env
+*.log

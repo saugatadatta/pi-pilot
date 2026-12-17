@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pi Pilot</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/shell.css">
+<script src="/theme.js"></script>
+</head>
+<body class="shell">
+
+<!-- ============ the band: Pi Pilot menu · server tabs · account ============ -->
+<header class="band">
+  <button class="appbtn" id="appBtn" aria-label="Pi Pilot menu" aria-haspopup="menu">
+    <span class="logo"><svg class="pmark" viewBox="0 0 32 32" aria-hidden="true"><rect class="pm-bg" width="32" height="32"/><path class="pm-fg" d="M8.5 9.5l7 6.5-7 6.5M17.5 22.5h6.5"/><rect class="pm-dot" x="21.5" y="7.5" width="4" height="4"/></svg><span class="lt"><b>Pi <em>Pilot</em></b><span>Agentless Over SSH</span></span></span>
+    <svg class="ico chev"><use href="#i-chev"/></svg>
+  </button>
+  <nav class="stabs" id="stabs" aria-label="Open servers"></nav>
+  <button class="whoami" id="whoBtn" aria-label="Your account" aria-haspopup="menu"><span class="av" id="whoAv">·</span></button>
+</header>
+
+<div class="robar" id="robar"><svg class="ico"><use href="#i-eye"/></svg><b>Read Only</b><span>You can look at everything. Changes, the terminal and settings are for admins.</span></div>
+
+<!-- ============ tab contents ============ -->
+<div class="stage" id="stage">
+  <section class="srvpane empty on" data-pane="welcome" id="welcome">
+    <div class="placeholder">
+      <span class="lic add big"><svg class="ico"><use href="#i-server"/></svg></span>
+      <h2 id="wTitle">Add Your First Server</h2>
+      <p id="wText">Pi Pilot signs in over SSH. Nothing is installed on the server.</p>
+      <div class="btns center"><button class="btn primary admin-only" data-add><svg class="ico"><use href="#i-plus"/></svg>Add Server</button><button class="btn" data-launch id="wOpen" hidden><svg class="ico"><use href="#i-grid"/></svg>Open A Server</button></div>
+    </div>
+  </section>
+
+  <!-- ============ App Settings ============ -->
+  <section class="srvpane settings" data-pane="settings">
+    <nav class="setnav" id="setnav">
+      <button class="on" data-sec="s-servers"><svg class="ico"><use href="#i-server"/></svg><span>Servers</span><span class="cnt" id="cntServers"></span></button>
+      <button data-sec="s-key" class="admin-only"><svg class="ico"><use href="#i-key"/></svg><span>Sign-In Key</span></button>
+      <button data-sec="s-watch"><svg class="ico"><use href="#i-activity"/></svg><span>Monitoring</span></button>
+      <button data-sec="s-account"><svg class="ico"><use href="#i-user"/></svg><span>My Account</span></button>
+      <button data-sec="s-users" class="admin-only"><svg class="ico"><use href="#i-users"/></svg><span>Users</span><span class="cnt" id="cntUsers"></span></button>
+      <button data-sec="s-look"><svg class="ico"><use href="#i-sun"/></svg><span>Appearance</span></button>
+      <button data-sec="s-about"><svg class="ico"><use href="#i-info"/></svg><span>About</span></button>
+    </nav>
+    <div class="setbody" id="setbody">
+      <div class="panel" id="s-servers">
+        <div class="ph"><h3>Servers</h3><span class="ph-right"><span class="aside" id="srvAside"></span><button class="btn primary sm admin-only" data-add><svg class="ico"><use href="#i-plus"/></svg>Add Server</button></span></div>
+        <table class="srvtable">
+          <thead><tr><th>Server</th><th>Address</th><th>Sign-In</th><th>fwknop</th><th>Status</th><th class="admin-only">Watch</th><th class="acts admin-only"></th></tr></thead>
+          <tbody id="srvBody"></tbody>
+        </table>
+      </div>
+
+      <div class="panel admin-only" id="s-key">
+        <div class="ph"><h3>Pi Pilot's Sign-In Key</h3><span class="aside" id="keyAside"></span></div>
+        <div class="pb">
+          <p class="lead">When you add a server with a password, Pi Pilot signs in once, adds this key to that server, and forgets the password. The key is locked to the address Pi Pilot connects from.</p>
+          <div class="keyline"><code id="keyLine">…</code><button class="btn sm" id="keyCopy"><svg class="ico"><use href="#i-copy"/></svg>Copy</button></div>
+          <p class="muted small" style="margin:10px 0 0" id="keyFp"></p>
+        </div>
+      </div>
+
+      <div class="panel" id="s-watch">
+        <div class="ph"><h3>Monitoring</h3><span class="aside">For Every Server, Tab Open Or Not</span></div>
+        <div class="rows">
+          <div><span><b>Background Watch</b><small>A reading from every server, plus alerts in the bell and on its tab.</small></span><button class="select" data-set="watch_rate"></button></div>
+          <div><span><b>Open Tab</b><small>The server you're looking at streams in full detail.</small></span><button class="select" data-set="open_rate"></button></div>
+          <div><span><b>Health Checks</b><small>Disk, memory, temperature, updates, failed services, containers.</small></span><button class="select" data-set="health_min"></button></div>
+          <div><span><b>Open The Same Tabs Next Time</b><small>The servers you had open on this device.</small></span><button class="switch" role="switch" aria-checked="true" aria-label="Reopen tabs" id="reopenSw"></button></div>
+        </div>
+      </div>
+
+      <div class="split">
+        <div class="panel" id="s-account">
+          <div class="ph"><h3>My Account</h3><span class="aside" id="acctAside"></span></div>
+          <div class="rows">
+            <div><span><b>Password</b><small id="pwInfo">At least 10 characters</small></span><button class="btn" data-chpw>Change Password…</button></div>
+            <div><span><b>Two-Step Sign-In</b><small id="tsInfo"></small></span><button class="btn" data-move2fa>Move To A New Phone…</button></div>
+            <div><span><b>Sign Out Everywhere Else</b><small>Your other phones and browsers have to sign in again.</small></span><button class="btn danger" id="signOutOthers">Sign Out Others…</button></div>
+          </div>
+        </div>
+        <div class="panel" id="s-look">
+          <div class="ph"><h3>Appearance</h3><span class="aside">This Device Only</span></div>
+          <div class="rows">
+            <div><span><b>Theme</b><small>Light is the default.</small></span><div class="tabs" id="themeTabs"><button data-theme-set="light">Light</button><button data-theme-set="dark">Dark</button></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel admin-only" id="s-users">
+        <div class="ph"><h3>Users</h3><span class="ph-right"><span class="aside" id="usersAside"></span><button class="btn primary sm" id="addUserBtn"><svg class="ico"><use href="#i-plus"/></svg>Add User</button></span></div>
+        <table class="usertable">
+          <thead><tr><th>User</th><th>Role</th><th>Two-Step Sign-In</th><th>Last Sign-In</th><th class="acts"></th></tr></thead>
+          <tbody id="userBody"></tbody>
+        </table>
+        <div class="roles">
+          <div><span class="role admin"><svg class="ico"><use href="#i-shield"/></svg>Admin</span><p>Everything: every action on every server, the terminal, adding servers, App Settings and users.</p></div>
+          <div><span class="role ro"><svg class="ico"><use href="#i-eye"/></svg>Read Only</span><p>Sees every screen, live readings and logs. No actions, no terminal, no settings, no backup downloads.</p></div>
+        </div>
+        <div class="rows">
+          <div><span><b>Two-Step Sign-In</b><small>An authenticator app code (TOTP) on every sign-in, for every user. It can't be turned off.</small></span><span class="locked"><svg class="ico"><use href="#i-lock"/></svg>Required</span></div>
+          <div><span><b>Trust A Device For</b><small>Skip the code on a device already signed in with it. Risky changes still ask again.</small></span><button class="select" data-sec-set="trust_days"></button></div>
+          <div><span><b>Lock After Wrong Attempts</b><small>Password or code, counted per user and per address.</small></span><button class="select" data-sec-set="lock"></button></div>
+          <div><span><b>Ask Admins Again Before</b><small>A fresh code before these changes, if the last one is more than 5 minutes old.</small></span><button class="select" data-sec-set="stepup"></button></div>
+        </div>
+      </div>
+
+      <div class="panel" id="s-about">
+        <div class="ph"><h3>About</h3><span class="aside">Pi Pilot 2.0</span></div>
+        <div class="rows">
+          <div><span><b>How It Works</b><small>Agentless: Pi Pilot signs in to each server over SSH and runs ordinary commands. Nothing is installed on them.</small></span><span class="muted" id="aboutCount"></span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+
+<!-- ============ menus ============ -->
+<div class="menu appmenu" id="appMenu" role="menu">
+  <div class="amsearch"><svg class="ico"><use href="#i-search"/></svg><input id="lSearch" placeholder="Search Servers" autocomplete="off" spellcheck="false" aria-label="Search servers"><kbd>Ctrl+K</kbd></div>
+  <div class="amhead"><span>Servers</span><span id="lCount"></span></div>
+  <div class="amlist" id="lgrid"></div>
+  <button data-add class="admin-only"><span><svg class="ico"><use href="#i-plus"/></svg>Add Server…</span></button>
+  <hr>
+  <button data-goto="settings"><span><svg class="ico"><use href="#i-cog"/></svg>App Settings</span></button>
+  <button data-theme-toggle><span><svg class="ico"><use href="#i-moon"/></svg><em>Dark Theme</em></span></button>
+</div>
+<div class="menu acctmenu" id="acctMenu" role="menu">
+  <div class="mwho"><span class="av lg" id="mAv">·</span><span><b id="mName"></b><small id="mRole"></small><small class="okline"><svg class="ico"><use href="#i-shield"/></svg>Two-Step Sign-In On</small></span></div>
+  <hr>
+  <button data-goto-sec="s-account"><span><svg class="ico"><use href="#i-user"/></svg>My Account</span></button>
+  <button data-chpw><span><svg class="ico"><use href="#i-lock"/></svg>Change Password…</span></button>
+  <button data-move2fa><span><svg class="ico"><use href="#i-key"/></svg>Move Two-Step To A New Phone…</span></button>
+  <hr>
+  <button class="danger" id="signOut"><span><svg class="ico"><use href="#i-logout"/></svg>Sign Out</span></button>
+</div>
+<div class="menu" id="rowMenu" role="menu"></div>
+<div class="menu pickmenu" id="pickMenu" role="menu"></div>
+
+<!-- ============ Add Server ============ -->
+<div class="scrim" id="addScrim">
+  <form class="dialog wide addsrv" role="dialog" aria-modal="true" aria-labelledby="addTitle" autocomplete="off">
+    <h3 id="addTitle">Add A Server</h3>
+    <p class="lead" id="addLead">Signs in over SSH. Nothing is installed on the server.</p>
+    <div class="addcols"><div class="addconn">
+    <div class="fgrid">
+      <label class="field"><span>Name</span><input class="search plainin" name="name" placeholder="web-vps" maxlength="40"></label>
+      <label class="field"><span>Address</span><input class="search plainin mono" name="host" placeholder="203.0.113.10 or server.example.com" required spellcheck="false" autocapitalize="none"></label>
+      <label class="field"><span>User</span><input class="search plainin mono" name="user" placeholder="pi" required spellcheck="false" autocapitalize="none"></label>
+      <label class="field"><span>SSH Port</span><input class="search plainin mono" name="port" value="22" inputmode="numeric" required></label>
+    </div>
+    <div class="field"><span>Sign In With</span>
+      <div class="tabs" id="authTabs"><button type="button" data-auth="keep" hidden>Keep Current Key</button><button type="button" class="on" data-auth="password">Password</button><button type="button" data-auth="key">Private Key</button></div>
+    </div>
+    <div class="authpane" data-authpane="keep"><p class="hint"><svg class="ico"><use href="#i-key"/></svg><span id="keepText">Signs in with the key it uses now.</span></p></div>
+    <div class="authpane on" data-authpane="password">
+      <label class="field"><span>Password</span><input class="search plainin" type="password" name="password" placeholder="Used once, never stored" autocomplete="off"></label>
+      <p class="hint"><svg class="ico"><use href="#i-key"/></svg>Used once to add Pi Pilot's key, then forgotten.</p>
+    </div>
+    <div class="authpane" data-authpane="key">
+      <div class="keyrow"><label class="field"><span>Private Key</span><textarea class="search plainin mono" rows="2" name="key" placeholder="Paste -----BEGIN OPENSSH PRIVATE KEY-----" spellcheck="false"></textarea></label><label class="btn sm filebtn"><svg class="ico"><use href="#i-upload"/></svg>Choose File…<input type="file" id="keyFile" hidden></label></div>
+      <label class="field"><span>Passphrase <small class="muted">If The Key Has One</small></span><input class="search plainin" type="password" name="passphrase" autocomplete="off"></label>
+      <p class="hint"><svg class="ico"><use href="#i-lock"/></svg>Stored with Pi Pilot, readable only by Pi Pilot. The passphrase isn't kept.</p>
+    </div>
+    </div>
+    <div id="spaAdd"></div>
+    <div class="testbox" id="testBox">
+      <div class="testhead"><b id="testTitle" hidden>Connection Test</b><span id="testState">Not Tested Yet</span><p class="err" id="addErr" hidden></p><span id="testCount"></span></div>
+      <div class="tbar" id="tsteps"></div>
+    </div>
+    </div>
+    <div class="btns"><button type="button" class="btn" id="btnTest">Test Connection</button><span class="grow"></span><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" id="btnAdd">Add Server</button></div>
+  </form>
+</div>
+
+<!-- ============ general dialog (confirm, forms, notices) ============ -->
+<div class="scrim" id="gScrim">
+  <div class="dialog" id="gDialog" role="dialog" aria-modal="true" aria-labelledby="gTitle">
+    <h3 id="gTitle"></h3>
+    <div id="gBody"></div>
+    <p class="err" id="gErr" hidden></p>
+    <div class="btns"><span class="grow"></span><button class="btn" id="gCancel">Cancel</button><button class="btn primary" id="gOk">OK</button></div>
+  </div>
+</div>
+
+<div id="tip" role="tooltip"></div>
+<div class="toast" id="toast" role="status"></div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></symbol><symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 4h4v4H4zM10 4h4v4h-4zM16 4h4v4h-4zM4 10h4v4H4zM10 10h4v4h-4zM16 10h4v4h-4zM4 16h4v4H4zM10 16h4v4h-4zM16 16h4v4h-4z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-cog" viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v2M14 18h2v2M18 18h2v2"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><path d="M15 7a4 4 0 1 1-3.9 4.9L3 20v-3h3v-3h3l2.1-2.1A4 4 0 0 1 15 7zM16 10h.01"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3 7 4-14 3 7h4"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><path d="M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10z"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><path d="M17 21a6 6 0 0 0-12 0M11 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21a6 6 0 0 0-4.5-5.8M16 5.1a4 4 0 0 1 0 7.8"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5V3h4M16 17l5-5-5-5M21 12H9"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2zM12 10v5M12 18h.01"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M4 20h16"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+</svg>
+<script src="/shell.js"></script>
+</body>
+</html>

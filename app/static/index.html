@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pi Pilot</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/vendor/xterm.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+
+<aside class="rail">
+  <div class="brand"><svg class="pmark" viewBox="0 0 32 32" aria-hidden="true"><rect class="pm-bg" width="32" height="32"/><path class="pm-fg" d="M8.5 9.5l7 6.5-7 6.5M17.5 22.5h6.5"/><rect class="pm-dot" x="21.5" y="7.5" width="4" height="4"/></svg><div class="lt"><b>Pi <em>Pilot</em></b><span>Agentless Over SSH</span></div></div>
+  <button class="devsel" id="devsel" data-tip="Connecting…">
+    <span class="devico"><svg class="ico"><use href="#i-chip"/></svg><i id="devDot"></i></span><b id="devName">Server</b><span class="state"><span id="devState">Connecting</span><br><span class="muted num" id="devRtt"></span></span><small id="devSub"></small>
+  </button>
+  <div class="navs" id="navs"></div>
+  <div class="rail-foot"><div class="ver"><span>Pi Pilot 1.0</span> · <button class="link" id="btnAccount">Account</button></div></div>
+</aside>
+<div class="railscrim" id="railScrim"></div>
+
+<main>
+  <header class="top">
+    <div class="left"><button class="hamb" id="hamb" aria-label="Open menu"><svg class="ico"><use href="#i-menu"/></svg></button><h1 id="viewTitle">Processes</h1><span class="sub" id="topSub"></span></div>
+    <div class="right">
+      <div class="livebox" data-tip="How often readings refresh. Slower uses less of the server.">
+        <span class="live"><span class="beat"><i></i><i></i><i></i></span><b id="liveState">Live</b></span>
+        <div class="rates" id="rates"><button class="on" data-rate="1">1 s</button><button data-rate="2">2 s</button><button data-rate="5">5 s</button><button data-rate="0">Pause</button></div>
+      </div>
+      <button class="bell" id="bell" aria-label="Notifications"><svg class="ico"><use href="#i-bell"/></svg><span class="bubble" id="bellBubble" hidden>0</span></button><button class="bell" id="termBtn" data-tip="Open Terminal" aria-label="Open Terminal"><svg class="ico"><use href="#i-terminal"/></svg></button><button class="bell" id="themeBtn" data-tip="Switch To Dark Theme" aria-label="Switch theme"><svg class="ico"><use href="#i-moon"/></svg></button>
+    </div>
+  </header>
+  <div class="offline" id="offline" hidden><svg class="ico"><use href="#i-alert"/></svg><span id="offlineText">Lost the connection to the server. Reconnecting…</span></div>
+
+  <!-- ===================== HEALTH ===================== -->
+  <section class="view" id="health">
+    <div class="panel hero" id="hHero">
+      <div class="mark ok" id="hMark"><svg class="ico"><use href="#i-check"/></svg></div>
+      <div><div class="big" id="hBig">Checking…</div><p id="hText"></p></div>
+      <div class="btns"><button class="btn primary" id="hRun">Run Health Check</button></div>
+    </div>
+    <div class="split">
+      <div class="panel"><div class="ph"><h3>Needs Attention</h3><span class="aside" id="hBadN">0</span></div><div id="checksBad"></div></div>
+      <div class="panel"><div class="ph"><h3>Healthy</h3><span class="aside" id="hOkN">0</span></div><div id="checksOk"></div></div>
+    </div>
+  </section>
+
+  <!-- ===================== PROCESSES ===================== -->
+  <section class="view fill on" id="processes">
+    <div class="proc-wrap">
+      <div class="panel">
+        <div class="proc-tools">
+          <div class="btns"><input class="search" id="procSearch" placeholder="Search Name, PID Or User"><div class="tabs" id="groupTabs"><button class="on" data-group="1">Grouped</button><button data-group="0">All Processes</button></div></div>
+          <div class="btns"><button class="btn" id="btnPrio" disabled>Change Priority…</button><button class="btn danger" id="btnEnd" disabled>End Process</button></div>
+        </div>
+        <div class="scroll" style="flex:1">
+          <table id="procTable"><thead><tr>
+            <th class="sort" data-sort="name" style="width:36%">Name</th><th class="sort" data-sort="pid">PID</th><th class="sort" data-sort="user">User</th><th>Status</th>
+            <th class="n sort" data-sort="cpu"><span class="tot" id="totCpu">–</span>CPU</th>
+            <th class="n sort" data-sort="mem"><span class="tot" id="totMem">–</span>Memory</th>
+            <th class="n sort" data-sort="disk"><span class="tot" id="totDisk">–</span>Disk</th>
+            <th class="n sort" data-sort="net"><span class="tot" id="totNet">–</span><span data-tip="Linux can only split network use per container, not per process. Host processes share one total.">Network</span></th>
+            <th class="n sort" data-sort="thr">Threads</th>
+          </tr></thead><tbody id="procBody"><tr class="more"><td colspan="9">Waiting for the first reading…</td></tr></tbody></table>
+        </div>
+      </div>
+      <aside class="panel detail" id="detail"></aside>
+    </div>
+  </section>
+
+  <!-- ===================== PERFORMANCE ===================== -->
+  <section class="view fill" id="performance">
+    <div class="perf"><div class="panel perf-list" id="perfList"></div><div class="panel perf-body" id="perfBody"></div></div>
+  </section>
+
+  <!-- ===================== CONTAINERS ===================== -->
+  <section class="view fill" id="containers">
+    <div class="ct-split">
+      <div class="panel">
+        <div class="ph"><h3>Containers</h3><div class="btns"><span class="aside" id="ctAside"></span><button class="btn sm" id="btnPull">Pull Latest Images</button><button class="btn sm" id="btnPrune">Remove Unused Images…</button></div></div>
+        <div class="pull" id="pull" hidden></div>
+        <div class="bulk" id="bulk" hidden><b id="bulkCount">0 Selected</b><button class="btn sm" data-bulk="start">Start</button><button class="btn sm" data-bulk="restart">Restart</button><button class="btn sm danger" data-bulk="stop">Stop</button><button class="btn sm" data-bulk="pause">Pause</button><button class="link" id="bulkClear">Clear Selection</button></div>
+        <table id="ctTable"><thead><tr><th style="width:34px"><input type="checkbox" class="ck" id="ckAll" aria-label="Select all"></th><th>Container</th><th>State</th><th>Network And Ports</th><th class="n">CPU</th><th class="n">Memory</th><th class="n">Restarts</th><th class="n">Up</th><th class="acts">Actions</th></tr></thead><tbody id="ctBody"></tbody></table>
+      </div>
+      <div class="panel">
+        <div class="ct-grip" id="ctGrip" data-tip="Drag to make the log taller or shorter"></div>
+        <div class="loghead">
+          <div class="who"><b id="logName">–</b><span id="logMeta"></span></div>
+          <div class="btns"><div class="tabs" id="ctTabs"><button class="on" data-ct="logs">Logs</button><button data-ct="details">Details</button></div>
+            <input class="search" style="width:200px" id="ctFilter" placeholder="Filter Lines"><div class="tabs" id="followTabs"><button class="on" data-f="1">Follow</button><button data-f="0">Pause</button></div><button class="btn sm" id="ctDl">Download</button></div>
+        </div>
+        <div class="logbody"><div class="console" id="ctLog"></div><div class="facts" id="ctFacts" hidden></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== SERVICES ===================== -->
+  <section class="view" id="services">
+    <div class="vhead"><div><h2>Services</h2><p id="svcSub">Loading…</p></div>
+      <div class="btns"><input class="search" id="svcSearch" placeholder="Search Services"><div class="tabs" id="svcTabs"><button class="on" data-sf="all">All <span class="c" id="svcNAll">0</span></button><button data-sf="run">Running <span class="c" id="svcNRun">0</span></button><button data-sf="failed">Failed <span class="c" id="svcNFail">0</span></button><button data-sf="prot">Protected <span class="c" id="svcNProt">0</span></button></div></div></div>
+    <div class="panel"><table><thead><tr><th>Service</th><th>Description</th><th>State</th><th>Starts At Boot</th><th class="n">Memory</th><th class="n">Uptime</th><th class="acts">Actions</th></tr></thead><tbody id="svcBody"></tbody></table></div>
+    <p class="muted" style="font-size:13px;margin:0;padding:12px 24px">Protected services keep this app connected. They can be restarted safely, but not stopped or turned off at boot from here.</p>
+  </section>
+
+  <!-- ===================== ROUTING ===================== -->
+  <section class="view" id="routing">
+    <div class="vhead"><div><p>How traffic reaches the server<span data-needs="docker">, its containers</span> and the internet · pick a route to trace it on the map</p></div>
+      <div class="btns"><button class="btn" id="btnLatency">Test Latency</button><button class="btn primary" id="btnSpeed">Run Speed Test</button></div></div>
+    <div class="panel">
+      <div class="scen" id="scen"></div>
+      <div class="mapwrap"><svg class="map" id="map"></svg></div>
+      <ol class="steps" id="steps"></ol>
+    </div>
+    <div class="panel speedpanel"><div class="ph"><h3>Last Speed Test</h3><span class="aside" id="speedAside">Not run yet</span></div><div class="speedrun" id="speedRun" hidden></div><div id="speedBox"></div></div>
+    <div class="split">
+      <div class="panel"><div class="ph"><h3>Where The Server Sends Traffic</h3><span class="aside">Routing Table, In Plain Words</span></div>
+        <table><thead><tr><th>Destination</th><th>Goes To</th><th>Via</th></tr></thead><tbody id="routeBody"></tbody></table></div>
+      <div class="panel"><div class="ph"><h3 id="linkTitle">Wi-Fi Link</h3><span class="aside" id="wifiSsid"></span></div><div class="pb tight"><dl class="ledger" id="wifiBox"></dl></div></div>
+    </div>
+    <div class="split" data-needs="docker">
+      <div class="panel"><div class="ph"><h3>Published Ports</h3><span class="aside">How The Home Network Reaches Containers</span></div>
+        <table><thead><tr><th>Open In A Browser</th><th>Reaches</th><th>Inside</th></tr></thead><tbody id="pubBody"></tbody></table></div>
+      <div class="panel"><div class="ph"><h3>Docker Networks</h3><span class="aside">Separate Networks Can't Reach Each Other</span></div>
+        <table><thead><tr><th>Network</th><th>Address Range</th><th>Containers</th></tr></thead><tbody id="netBody"></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- ===================== FIREWALL ===================== -->
+  <section class="view" id="firewall">
+    <div class="vhead"><div><h2>Firewall</h2><p>What can reach this server<span data-needs="docker">, and what Docker opens on its own</span></p></div><div class="btns"><button class="btn" id="btnFwRules">View Rules</button></div></div>
+    <div class="panel hero" id="fwHero">
+      <div class="mark warn" id="fwMark"><svg class="ico"><use href="#i-shield"/></svg></div>
+      <div><div class="big" id="fwBig">Loading…</div><p id="fwText"></p></div>
+      <div class="btns" id="fwBtns"></div>
+    </div>
+    <div class="panel"><div class="ph"><h3>What Can Reach This Server</h3><span class="aside" id="fwAside"></span></div>
+      <table><thead><tr><th>Port</th><th>What It Is</th><th>Open To</th><th>With Basic Firewall</th><th>Advice</th></tr></thead><tbody id="fwBody"></tbody></table></div>
+    <div class="split">
+      <div class="panel"><div class="ph"><h3>Current Rules</h3><span class="aside" id="fwTool"></span></div><div class="pb tight"><dl class="ledger" id="fwRules"></dl></div></div>
+      <div class="panel"><div class="ph"><h3>Good To Know</h3></div><div class="pb" style="color:var(--text-2);font-size:13.5px">
+        <p style="margin:0 0 10px" data-needs="docker">Docker publishes container ports with its own rules, which skip ordinary firewall rules. Pi Pilot blocks a container port in a separate rule on traffic passing through the server, so limits apply to containers too.</p>
+        <p style="margin:0">Changing the firewall over SSH can lock you out. Pi Pilot never opens a port: its firewall simply doesn't block SSH or this app, so whether SSH is reachable stays up to the server's own rules, such as fwknop or ufw. It also undoes a new firewall by itself unless this page confirms within 60 seconds that it can still reach the server.</p></div></div>
+    </div>
+  </section>
+
+  <!-- ===================== UPDATES ===================== -->
+  <section class="view" id="updates">
+    <div class="vhead"><div><h2>Updates And Software</h2><p id="updSub">Loading…</p></div>
+      <div class="btns"><button class="btn" id="btnCheck">Check Now</button><button class="btn primary" id="btnInstall" disabled>Install Updates…</button></div></div>
+    <div class="jobbox" id="aptRun" hidden></div>
+    <div class="strip"><div class="tabs" id="updTabs"><button class="on" data-u="avail">Available <span class="c" id="updN">0</span></button><button data-u="inst">Installed Software <span class="c" id="instN">0</span></button><button data-u="hist">History</button></div></div>
+    <div class="panel" id="updPanel"></div>
+    <div class="split">
+      <div class="panel"><div class="ph"><h3>Firmware</h3><span class="aside" id="fwmAside"></span></div><div class="pb tight"><dl class="ledger" id="fwmBox"></dl></div></div>
+      <div class="panel"><div class="ph"><h3>Automatic Updates</h3></div><div class="rows" id="autoRows"></div></div>
+    </div>
+  </section>
+
+  <!-- ===================== STARTUP ===================== -->
+  <section class="view" id="startup">
+    <div class="vhead"><div><h2>Startup</h2><p id="startSub">Loading…</p></div><div class="btns"><button class="btn" id="btnChain">Boot Timeline</button></div></div>
+    <div class="panel"><table><thead><tr><th>Starts At Boot</th><th>Kind</th><th>Startup Impact</th><th class="n">Time To Start</th><th class="acts">Enabled</th></tr></thead><tbody id="startBody"></tbody></table></div>
+  </section>
+
+  <!-- ===================== TASKS ===================== -->
+  <section class="view" id="tasks">
+    <div class="vhead"><div><h2>Scheduled Tasks</h2><p id="taskSub">Cron jobs and systemd timers</p></div><div class="btns"><input class="search" id="taskSearch" placeholder="Search Tasks"><button class="btn primary" id="btnNewTask">New Task…</button></div></div>
+    <div class="panel"><table><thead><tr><th>Task</th><th>Runs</th><th>Next Run</th><th>Last Run</th><th>Result</th><th>Owner</th><th class="acts">Enabled</th><th></th></tr></thead><tbody id="taskBody"></tbody></table></div>
+    <p class="muted" style="font-size:13px;margin:0;padding:12px 24px">Your own cron jobs can be edited and deleted. System timers come with installed packages: they can be disabled, but deleting them would only bring them back at the next update.</p>
+  </section>
+
+  <!-- ===================== STORAGE ===================== -->
+  <section class="view" id="storage">
+    <div class="vhead"><div><h2>Storage</h2><p id="stoSub">Loading…</p></div><div class="btns"><button class="btn" id="btnScan">Scan Folders</button><button class="btn" id="btnDiskTest">Test Drive Speed</button><button class="btn primary" id="btnMove" data-needs="pi">Move System To Another Drive…</button></div></div>
+    <div class="jobbox" id="stoRun" hidden></div>
+    <div class="panel"><table><thead><tr><th>Mounted At</th><th>Device</th><th>Type</th><th>Used</th><th class="n">Free</th><th class="n">Size</th></tr></thead><tbody id="fsBody"></tbody></table></div>
+    <div class="split">
+      <div class="panel"><div class="ph"><h3>Largest Folders</h3><span class="aside" id="scanAside">Not scanned yet</span></div><div class="pb tight"><dl class="ledger" id="bigDirs"></dl></div></div>
+      <div class="panel"><div class="ph"><h3>Clean Up</h3><span class="aside" id="cleanAside"></span></div><div class="rows" id="cleanRows"></div></div>
+    </div>
+    <div class="panel"><div class="ph"><h3>Drive Health</h3><span class="aside" id="driveAside"></span></div><div class="pb tight"><dl class="ledger" id="driveBox"></dl></div></div>
+  </section>
+
+  <!-- ===================== BACKUP ===================== -->
+  <section class="view" id="backup">
+    <div class="vhead"><div><h2>Backup And Restore</h2><p id="bkSub">Loading…</p></div><div class="btns"><button class="btn primary" id="btnBackup">Back Up Now</button></div></div>
+    <div class="jobbox" id="bkRun" hidden></div>
+    <div class="panel hero" id="bkHero"><div class="mark warn" id="bkMark"><svg class="ico"><use href="#i-archive"/></svg></div><div><div class="big" id="bkBig"></div><p id="bkText"></p></div></div>
+    <div class="split">
+      <div class="panel"><div class="ph"><h3>What To Back Up</h3></div><div class="rows" id="bkSets"></div></div>
+      <div class="panel"><div class="ph"><h3>Where And When</h3></div><div class="pb tight"><dl class="ledger" id="bkWhere"></dl></div></div>
+    </div>
+    <div class="panel"><div class="ph"><h3>Saved Backups</h3><span class="aside" id="bkAside"></span></div>
+      <table><thead><tr><th>Backup</th><th>Contents</th><th class="n">Size</th><th class="acts">Actions</th></tr></thead><tbody id="bkBody"></tbody></table></div>
+  </section>
+
+  <!-- ===================== USERS ===================== -->
+  <section class="view" id="users">
+    <div class="vhead"><div><h2>Users And Logins</h2><p id="usersSub">Loading…</p></div></div>
+    <div class="split">
+    <div class="panel"><div class="ph"><h3>Signed In Now</h3></div><table><thead><tr><th>User</th><th>From</th><th>Session</th><th>Since</th><th class="n">Idle</th><th class="acts"></th></tr></thead><tbody id="sessBody"></tbody></table></div>
+    <div class="panel"><div class="ph"><h3>Authorized SSH Keys</h3><div class="btns"><span class="aside">User pi</span><button class="btn sm" id="btnAddKey">Add Key…</button></div></div><table><thead><tr><th>Key</th><th>Type</th><th>Fingerprint</th><th>Last Used</th><th class="acts"></th></tr></thead><tbody id="keyBody"></tbody></table></div>
+    </div>
+    <div class="panel"><div class="ph"><h3>Recent Logins</h3><span class="aside">Last 7 Days</span></div><table><thead><tr><th>Time</th><th>User</th><th>From</th><th>Method</th><th>Result</th></tr></thead><tbody id="loginBody"></tbody></table></div>
+  </section>
+
+  <!-- ===================== HARDWARE ===================== -->
+  <section class="view" id="hardware">
+    <div class="vhead"><div><h2>Hardware</h2><p id="hwSub">Loading…</p></div></div>
+    <div class="split" id="hwSplit">
+      <div class="panel"><div class="ph"><h3 id="hwBoardT">System</h3></div><div class="pb tight"><dl class="ledger" id="hwBoard"></dl></div></div>
+      <div class="panel" id="hwBootPanel" data-needs="rpi-eeprom-update"><div class="ph"><h3>Bootloader Settings</h3><span class="aside">EEPROM</span></div><div class="pb tight"><dl class="ledger" id="hwBoot"></dl></div>
+        <div class="pb" style="padding-top:0"><button class="btn sm" id="btnEeprom">Edit Bootloader Settings…</button></div></div>
+    </div>
+    <div class="panel" id="hwDevPanel"><div class="ph"><h3>Connected Devices</h3><span class="aside">USB And Wireless</span></div>
+      <table><thead><tr><th>Device</th><th>Kind</th><th>Connection</th><th>Driver</th></tr></thead><tbody id="usbBody"></tbody></table></div>
+  </section>
+
+  <!-- ===================== OVERCLOCK ===================== -->
+  <section class="view" id="overclock">
+    <div class="vhead"><div><p id="ocSub">Loading…</p></div>
+      <div class="btns"><button class="btn" id="ocRestore" disabled>Restore Stock Settings…</button><button class="btn primary" id="ocApply" disabled>Apply…</button></div></div>
+    <div class="panel hero" id="ocHero"><div class="mark ok" id="ocMark"><svg class="ico"><use href="#i-gauge"/></svg></div>
+      <div><div class="big" id="ocBig"></div><p id="ocText"></p></div><div class="btns" id="ocHeroBtns"></div></div>
+    <div class="jobbox" id="ocRun" hidden></div>
+    <div class="split">
+      <div class="panel"><div class="ph"><h3>Choose A Speed</h3><span class="aside" id="ocEstAside">Estimates from the measured stock peak</span></div>
+        <div class="oc-list" id="ocList"></div>
+        <div class="oc-custom" id="ocCustom" hidden>
+          <div class="slider"><div class="slabel"><span>CPU Speed</span><b class="num" id="ocMhzV">2000 MHz</b></div><input type="range" id="ocMhz" min="1500" max="2300" step="50" value="2000" aria-label="CPU speed"><div class="sticks"><span>1500</span><span>1800 Stock</span><span>2300</span></div></div>
+          <div class="slider"><div class="slabel"><span data-tip="Each step adds 25 mV to the core voltage. More voltage keeps higher speeds stable but adds heat.">Voltage Step (over_voltage)</span><b class="num" id="ocOvV">6 · +150 mV</b></div><input type="range" id="ocOv" min="0" max="8" step="1" value="6" aria-label="Voltage step"><div class="sticks"><span>0</span><span>4</span><span>8 Max</span></div></div>
+        </div></div>
+      <div class="stack">
+        <div class="panel"><div class="ph"><h3>What To Expect</h3><span class="aside" id="ocName"></span></div><div class="pb tight"><dl class="ledger" id="ocExpect"></dl></div></div>
+        <div class="panel"><div class="ph"><h3>Live Now</h3></div><div class="pb tight"><dl class="ledger">
+          <div><dt>CPU Speed</dt><dd><span id="ocClk">–</span><span class="unit">GHz</span></dd></div>
+          <div><dt>Temperature</dt><dd><span id="ocTemp">–</span><span class="unit">°C</span></dd></div>
+          <div><dt>Core Voltage</dt><dd><span id="ocVolt">–</span><span class="unit">V</span></dd></div>
+          <div><dt>Throttling</dt><dd class="text st ok" id="ocThr">–</dd></div></dl></div></div>
+      </div>
+    </div>
+    <div class="panel"><div class="ph"><h3>Safety</h3><span class="aside">Pi Pilot never uses force_turbo, which can permanently mark the board as overclocked</span></div><div class="rows">
+      <div><div><b>Try It Once First</b><p>The new speed is used for one restart only (the bootloader's tryboot). If the Pi doesn't come back, unplug and replug it and it starts on the old settings.</p></div><div class="btns"><span class="lock"><svg class="ico"><use href="#i-lock"/></svg>Always On</span><button class="switch" role="switch" aria-checked="true" aria-label="Try once first" disabled></button></div></div>
+      <div><div><b>Back Up config.txt First</b><p>Saved with today's date, so stock settings can always be put back.</p></div><div class="btns"><span class="lock"><svg class="ico"><use href="#i-lock"/></svg>Always On</span><button class="switch" role="switch" aria-checked="true" aria-label="Back up first" disabled></button></div></div>
+      <div><div><b>10-Minute Stress Test After Restart</b><p>All 4 cores at full load. Rolls back straight away on a throttle flag, under-voltage or 85 °C; a crash rolls back by itself.</p></div><div class="btns"><span class="lock"><svg class="ico"><use href="#i-lock"/></svg>Always On</span><button class="switch" role="switch" aria-checked="true" aria-label="Stress test" disabled></button></div></div>
+      <div><div><b>Keep It Only If The Test Passes</b><p>Otherwise the Pi restarts straight back onto the old settings.</p></div><div class="btns"><span class="lock"><svg class="ico"><use href="#i-lock"/></svg>Always On</span><button class="switch" role="switch" aria-checked="true" aria-label="Keep only if passed" disabled></button></div></div>
+      <div><div><b>Roll Back On Under-Voltage</b><p>A faster CPU draws more power. Any under-voltage later puts stock settings back for the next restart.</p></div><button class="switch" role="switch" aria-checked="true" aria-label="Roll back on under-voltage" id="ocUv"></button></div>
+    </div></div>
+    <div class="panel"><div class="ph"><h3>History</h3></div><div id="ocHist"></div></div>
+  </section>
+
+  <!-- ===================== LOGS ===================== -->
+  <section class="view fill" id="logs">
+    <div class="vhead"><div><h2>Logs</h2><p id="logsSub">Follows live</p></div>
+      <div class="btns"><input class="search" id="logSearch" placeholder="Filter Log Lines"><button class="btn" id="logWarn">Warnings Only</button><button class="btn" id="logExport">Export</button></div></div>
+    <div class="panel" style="flex:1;min-height:0;display:flex;flex-direction:column;border-bottom:0">
+      <div class="loghead" style="justify-content:flex-start"><div class="tabs" id="logTabs"><button class="on" data-log="journal">System Journal</button><button data-log="kernel">Kernel</button><button data-log="ssh">SSH</button><button data-log="docker" data-needs="docker">Docker</button><button data-log="boot">Previous Boot</button></div></div>
+      <div class="console" id="sysLog" style="flex:1"></div>
+    </div>
+  </section>
+
+  <!-- ===================== SYSTEM ===================== -->
+  <section class="view" id="system">
+    <div class="vhead"><div><h2>System And Power</h2><p id="sysSub">Loading…</p></div></div>
+    <div class="split">
+      <div class="stack">
+    <div class="panel"><div class="ph"><h3>Power</h3></div><div class="rows">
+      <div><div><b>Restart</b><p id="schedText">Back in about a minute. Everything that starts at boot comes back by itself.</p></div><div class="btns"><button class="btn" id="btnSched">Schedule…</button><button class="btn" id="btnReboot">Restart…</button></div></div>
+      <div><div><b>Shut Down</b><p>The server powers off and can't be turned on from here.</p></div><button class="btn danger" id="btnShutdown">Shut Down…</button></div></div></div>
+    <div class="panel"><div class="ph"><h3>Settings</h3></div><div class="rows" id="sysRows"></div></div>
+      </div>
+      <div class="stack">
+    <div class="panel"><div class="ph"><h3>Detected On This Server</h3><span class="aside">Screens appear only for what is installed</span></div><div class="rows" id="detected"></div></div>
+    <div class="panel" id="cfgPanel"><div class="ph"><h3>Boot Configuration</h3><span class="aside">/boot/firmware/config.txt · Read Only Here</span></div>
+      <pre class="cfg" id="cfgPre"></pre></div>
+      </div>
+    </div>
+  </section>
+<section class="term" id="term" hidden>
+    <div class="term-grip" id="termGrip" data-tip="Drag To Resize"></div>
+    <div class="term-bar">
+      <div class="term-tabs" id="termTabs"></div>
+      <button class="tnew" id="termNew" data-tip="New Session" aria-label="New session">+</button>
+      <div class="term-meta"><span class="live" id="termRtt">● SSH</span><span class="sz" id="termSize"></span><span>UTF-8</span></div>
+      <div class="term-btns">
+        <button id="termClear" data-tip="Clear Screen" aria-label="Clear"><svg class="ico"><use href="#i-clear"/></svg></button>
+        <button class="popb" id="termPop" data-tip="Open In Its Own Window" aria-label="Pop out"><svg class="ico"><use href="#i-popout"/></svg></button>
+        <button class="maxb" id="termMax" data-tip="Maximise" aria-label="Maximise"><svg class="ico"><use href="#i-max"/></svg></button>
+        <button id="termMin" data-tip="Hide Terminal (Sessions Keep Running)" aria-label="Hide"><svg class="ico"><use href="#i-chev"/></svg></button>
+        <button class="closex" id="termClose" data-tip="Close All Sessions" aria-label="Close"><svg class="ico"><use href="#i-x"/></svg></button>
+      </div>
+    </div>
+    <div class="term-screen" id="termScreen"></div>
+    <div class="term-keys" id="termKeys"><button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="ctrl">Ctrl</button><button data-k="alt">Alt</button><button data-k="up">↑</button><button data-k="down">↓</button><button data-k="left">←</button><button data-k="right">→</button><button data-k="|">|</button><button data-k="~">~</button><button data-k="/">/</button><button data-k="-">-</button></div>
+  </section>
+</main>
+
+<aside class="drawer" id="drawer">
+  <div class="ph"><h3>Notifications</h3><div class="btns"><button class="link" id="markRead">Mark All Read</button><button class="link" id="clearRead">Clear Read</button><button class="xbtn" id="drawerClose" data-tip="Close" aria-label="Close"><svg class="ico"><use href="#i-x"/></svg></button></div></div>
+  <div class="list" id="notifList"></div>
+</aside>
+<div id="tip"></div>
+<div class="menu" id="menu"></div>
+<div class="toast" id="toast"></div>
+<div class="scrim" id="scrim"><div class="dialog" role="dialog" aria-modal="true" id="dialog"><h3 id="dTitle"></h3><div id="dBody"></div><div class="btns" id="dBtns"><button class="btn" id="dCancel">Cancel</button><button class="btn" id="dOk"></button></div></div></div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 8L9 4l-3 8H2"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8l9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8"/></symbol>
+  <symbol id="i-cog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h6.5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l8.8 8.8 8.8-8.8a5.5 5.5 0 0 0 0-7.8z"/><path d="M3.5 12h4l1.5-2.5 3 5 1.5-2.5h7"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M18.4 6.6a9 9 0 1 1-12.8 0M12 2v10"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="i-drive" viewBox="0 0 24 24"><path d="M22 12H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1zM6 16h.01M10 16h.01"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 24 24"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="0"/><path d="M9 9h6v6H9zM9 1v4M15 1v4M9 19v4M15 19v4M19 9h4M19 15h4M1 9h4M1 15h4"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+  <symbol id="i-popout" viewBox="0 0 24 24"><path d="M14 3h7v7M21 3l-9 9M19 14v7H3V5h7"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></symbol>
+  <symbol id="i-restore" viewBox="0 0 24 24"><path d="M8 8h12v12H8zM4 16V4h12"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-clear" viewBox="0 0 24 24"><path d="M4 6h16M4 12h9M4 18h6M15 15l6 6M21 15l-6 6"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M3.3 17a9 9 0 1 1 17.4 0M12 14l4.5-4.5"/><circle cx="12" cy="14" r="1.5"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="0"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="0"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><rect x="3.5" y="10.5" width="3" height="3" fill="currentColor" stroke="none"/><rect x="10.5" y="10.5" width="3" height="3" fill="currentColor" stroke="none"/><rect x="17.5" y="10.5" width="3" height="3" fill="currentColor" stroke="none"/></symbol>
+</svg>
+<script src="/vendor/xterm.js"></script>
+<script src="/vendor/addon-fit.js"></script>
+<script src="/js/core.js"></script>
+<script src="/js/monitor.js"></script>
+<script src="/js/manage.js"></script>
+<script src="/js/system.js"></script>
+<script src="/js/terminal.js"></script>
+<script src="/js/boot.js"></script>
+</body>
+</html>

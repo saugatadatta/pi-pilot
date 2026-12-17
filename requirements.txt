@@ -1,0 +1,4 @@
+# Pi Pilot needs only these three; everything else is Python's own library.
+asyncssh==2.24.2    # SSH to every server
+bcrypt==5.1.0       # opens private keys that have a passphrase
+segno==1.6.6        # draws the QR code for two-step sign-in
