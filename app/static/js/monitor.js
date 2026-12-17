@@ -437,17 +437,19 @@ function ctLive(c) {
   const cg = "c:" + c.id, ps = PR.list.filter(p => p.cg === cg);
   return { cpu: sumk(ps, "cpu"), mem: sumk(ps, "mem"), net: netOf(cg) };
 }
+// the list, narrowed to one deployment when its tag was clicked
+const ctShown = () => CT.stack ? CT.list.filter(c => c.compose === CT.stack) : CT.list;
 function renderCts() {
   if (CT.focus) remember("ct", CT.focus);
   if (!CT.list.length) { $("#ctBody").innerHTML = emptyRow(9, "No containers on this server yet."); $("#bulk").hidden = true; renderCtLower(); return; }
-  $("#ctBody").innerHTML = CT.list.map(c => {
+  $("#ctBody").innerHTML = ctShown().map(c => {
     const run = c.state === "running", paused = c.state === "paused", lv = ctLive(c);
     const nets = Object.entries(c.networks || {});
     const self = c.name === "pi-pilot";
     const tone = run ? (c.health === "unhealthy" ? "is-warn" : "") : paused ? "is-paused" : "is-stopped";
     return `<tr class="ct-row ${tone} ${c.name === CT.focus ? "sel" : ""}" data-ct="${esc(c.name)}">
       <td><input type="checkbox" class="ck" data-ck="${esc(c.name)}" ${CT.sel.has(c.name) ? "checked" : ""} aria-label="Select ${esc(c.name)}"></td>
-      <td><span class="name">${esc(c.name)}</span>${self ? `<span class="lock" data-tip="This app. It can be restarted, not stopped.">${ico("lock")}</span>` : ""}${updBadge(c)}<span class="sub">${esc(c.image)}</span></td>
+      <td><span class="name">${esc(c.name)}</span>${typeof stackTag === "function" ? stackTag(c) : ""}${self ? `<span class="lock" data-tip="This app. It can be restarted, not stopped.">${ico("lock")}</span>` : ""}${updBadge(c)}<span class="sub">${esc(c.image)}</span></td>
       <td>${run ? stOk("Running") : paused ? stWarn("Paused") : stOff(c.state === "exited" ? `Stopped (Exit ${c.exit})` : fmt.title(c.state))}<span class="sub2">${!run ? "–" : c.health ? (c.health === "healthy" ? "Healthy" : `<span class="warn">${esc(fmt.title(c.health))}</span>`) : '<span data-tip="This image has no health check, so only running or stopped is known.">No Health Check</span>'}</span></td>
       <td><span class="mono" style="font-size:12px">${esc(c.netmode === "host" ? "host" : nets.map(n => n[0]).join(", ") || c.netmode)}</span><span class="sub">${c.netmode === "host" ? "Host Network" : esc(nets.map(n => n[1]).join(", "))}${c.ports?.length ? " · " + c.ports.map(p => ":" + p.host).join(" ") : ""}</span></td>
       <td class="n">${run ? lv.cpu.toFixed(1) + "%" : "–"}</td><td class="n">${run ? fmtMem(lv.mem) : "–"}</td>
@@ -469,6 +471,7 @@ async function ctDo(name, a, msg) { const ok = await act(`/api/containers/${enco
 function ctRestart(name) { return confirmDo(`Restart ${name}?`, "<p>Stops and starts it again, usually within 5 seconds.</p>", "Restart", "btn primary", async () => { await api(`/api/containers/${encodeURIComponent(name)}/restart`, {}); toast(`${name} restarted`, "ok"); loadCts(); }); }
 async function ctAction(a, name) {
   const c = ctByName(name); if (!c) return;
+  if (a === "compose") return openCompose(c.compose);
   if (a === "stop") return confirmDo(`Stop ${name}?`, `<p>It stays stopped until you start it again${c.policy === "always" ? ", or until Docker or the server restarts (its policy is Always)" : ""}.</p>`, "Stop", "btn solid-danger", async () => { await api(`/api/containers/${encodeURIComponent(name)}/stop`, {}); toast(`${name} stopped`, "ok"); loadCts(); });
   if (a === "restart") return ctRestart(name);
   if (a === "start" || a === "unpause" || a === "pause") return ctDo(name, a, `${name} ${a === "pause" ? "paused" : a === "unpause" ? "resumed" : "started"}`);
@@ -501,7 +504,7 @@ function ctMenu(name, btn, x, y) {
   const c = ctByName(name); if (!c) return;
   const run = c.state === "running", paused = c.state === "paused", self = name === "pi-pilot";
   const up = run || paused;   // a paused container can be stopped or restarted, not started
-  const html = `<button data-v="logs">Show Logs</button><button data-v="${up ? "stop" : "start"}" ${self && up ? "disabled" : ""}>${up ? "Stop…" : "Start"}</button><button data-v="restart" ${up ? "" : "disabled"}>Restart…</button><button data-v="shell" ${run ? "" : "disabled"}>Open Shell Inside</button><hr>
+  const html = `<button data-v="logs">Show Logs</button><button data-v="${up ? "stop" : "start"}" ${self && up ? "disabled" : ""}>${up ? "Stop…" : "Start"}</button><button data-v="restart" ${up ? "" : "disabled"}>Restart…</button><button data-v="shell" ${run ? "" : "disabled"}>Open Shell Inside</button><hr>${document.body.classList.contains("ro") ? "" : c.compose ? `<button data-v="compose">${stackBy(c) === "portainer" ? "View Compose…" : "Compose…"}<kbd>${esc(c.compose)}</kbd></button><hr>` : `<button disabled data-tip="Not started from a compose file or a Portainer stack, so there's no file to show. Use + Deploy to make it one.">Compose…<kbd>None</kbd></button><hr>`}
     <button data-v="${c.state === "paused" ? "unpause" : "pause"}" ${self || !(run || c.state === "paused") ? "disabled" : ""}>${c.state === "paused" ? "Resume" : "Pause"}</button><button data-v="pull">Pull Latest Image</button><button data-v="auto">Auto-Update…</button><button data-v="recreate">Recreate With Latest Image…</button><button data-v="policy">Restart Policy…</button><button data-v="inspect">Details</button><hr><button data-v="remove" class="danger" ${self ? "disabled" : ""}>Remove Container…</button>`;
   if (btn) menuAt(btn, html, v => ctAction(v, name)); else openMenu(html, x, y, v => ctAction(v, name));
 }

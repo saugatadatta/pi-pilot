@@ -11,6 +11,7 @@ warnings.filterwarnings("ignore", message=".*DSA is deprecated.*")
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import api_compose  # noqa: E402
 import api_core  # noqa: E402
 import api_docker  # noqa: E402
 import api_extra  # noqa: E402
@@ -72,7 +73,7 @@ async def main():
     ensure_key()
     app = App(os.path.join(HERE, "static"))
     app.middleware = middleware
-    for mod in (auth_mod, servers, api_core, api_docker, api_units, api_net, api_maint, api_extra, autoupd, mailer):
+    for mod in (auth_mod, servers, api_core, api_docker, api_compose, api_units, api_net, api_maint, api_extra, autoupd, mailer):
         mod.register(app)
     servers.registry.load()
     for s in servers.registry.servers.values():

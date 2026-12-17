@@ -1,0 +1,689 @@
+"""Compose in Containers: read a deployment's compose file, check a file before it runs
+(Docker Compose's own validator plus checks against the server), and deploy it as a job.
+The work on the server is done by compose_remote.py; this side turns its findings into
+plain words with line numbers, and runs the deploy steps with live output."""
+import asyncio
+import json
+import os
+import posixpath
+import re
+import time
+
+import imgcheck
+from host import host, q, HostError
+from api_docker import pull_one
+from ctx import current
+from jobs import jobs
+from web import HTTPError, json_response
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+NAME_RX = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+ENV_RX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+MAX_YAML = 96 * 1024
+OVERRIDE = "pi-pilot.labels.yml"
+LABEL = "io.pi-pilot.stack"
+STEPS = ["Check File", "Save To Server", "Pull Images", "Networks And Volumes", "Start Containers", "Wait Until Running"]
+
+
+def _script():
+    src = open(imgcheck.__file__, encoding="utf-8").read().split('\nif __name__ == "__main__":', 1)[0]
+    return src + "\n\n" + open(os.path.join(HERE, "compose_remote.py"), encoding="utf-8").read()
+
+
+async def remote(req, timeout=120):
+    payload = json.dumps(req)
+    if len(payload) > 120 * 1024:
+        raise HTTPError(413, "The compose file is too big")
+    r = await host.run(f"python3 -I - {q(payload)}", input=_script(), timeout=timeout, what="compose helper")
+    if r.rc == 127 or "python3: not found" in r.err:
+        raise HTTPError(502, "This server has no python3, which Compose checks need")
+    try:
+        return json.loads(r.out.strip().splitlines()[-1])
+    except (ValueError, IndexError) as e:
+        raise HTTPError(502, "The compose helper failed: " + (r.err or r.out).strip()[-300:]) from e
+
+
+# ---------------- what deployments exist ----------------
+async def projects():
+    """{project: {by, dir, files, containers, portainer}} from the containers' compose labels."""
+    r = await host.run("ids=$(docker ps -aq); [ -n \"$ids\" ] && docker inspect --format '{{json .Name}}\t{{json .Config.Image}}\t{{json .Config.Labels}}' $ids", timeout=25)
+    out, portainer = {}, False
+    for ln in r.out.splitlines():
+        try:
+            n, img, lab = (json.loads(x) for x in ln.split("\t"))
+        except ValueError:
+            continue
+        if "portainer/portainer" in (img or ""):
+            portainer = True
+        lab = lab or {}
+        p = lab.get("com.docker.compose.project")
+        if not p:
+            continue
+        d = out.setdefault(p, {"dir": lab.get("com.docker.compose.project.working_dir", ""), "files": [f for f in (lab.get("com.docker.compose.project.config_files") or "").split(",") if f],
+                               "containers": [], "pp": False})
+        d["containers"].append(n.lstrip("/"))
+        d["pp"] = d["pp"] or LABEL in lab
+    for d in out.values():
+        d["by"] = "pp" if d["pp"] else ("portainer" if portainer and d["dir"].startswith("/data/compose/") else "compose")
+    return out
+
+
+# ---------------- YAML line finder (block style, enough to point at the right line) ----------------
+def _ind(s):
+    return len(s) - len(s.lstrip(" "))
+
+
+def _skip(s):
+    t = s.strip()
+    return not t or t.startswith("#")
+
+
+def _block_end(L, k, ind):
+    for j in range(k + 1, len(L)):
+        if not _skip(L[j]) and _ind(L[j]) <= ind:
+            return j
+    return len(L)
+
+
+KEY_RX = re.compile(r"""^\s*(?:-\s+)?["']?([^"':#]+?)["']?\s*:(?:\s|$)""")
+
+
+def key_line(text, path):
+    """1-based line of the last key in path that could be found (0 if none)."""
+    L = text.split("\n")
+    start, end, parent, best = 0, len(L), -1, 0
+    for key in path:
+        hit, child = None, None
+        for k in range(start, end):
+            if _skip(L[k]) or _ind(L[k]) <= parent:
+                continue
+            if child is None:
+                child = _ind(L[k])          # only keys directly inside the parent count
+            if _ind(L[k]) != child:
+                continue
+            m = KEY_RX.match(L[k])
+            if m and m.group(1).strip() == str(key):
+                hit = k
+                break
+        if hit is None:
+            return best
+        best, parent = hit + 1, _ind(L[hit])
+        start, end = hit + 1, _block_end(L, hit, parent)
+    return best
+
+
+def find_in(text, path, needle):
+    L = text.split("\n")
+    k = key_line(text, path)
+    if not k:
+        return 0
+    if needle in L[k - 1]:
+        return k
+    for j in range(k, _block_end(L, k - 1, _ind(L[k - 1]))):
+        if needle in L[j]:
+            return j + 1
+    return k
+
+
+def first_line(text, needle):
+    for i, ln in enumerate(text.split("\n")):
+        if needle in ln:
+            return i + 1
+    return 0
+
+
+# ---------------- Docker Compose's own errors, in plain words ----------------
+def docker_issue(text, msg):
+    m = re.search(r"line (\d+)", msg)
+    line = int(m.group(1)) if m else 0
+    path = None
+    pm = re.search(r"\b(services|networks|volumes|configs|secrets)\.([\w.-]+?)(?:\.([\w-]+))?(?:\s|$|:)", msg)
+    if pm:
+        path = [x for x in pm.groups() if x]
+    if not line and path:
+        line = key_line(text, path)
+    issue = {"kind": "bad", "line": line, "src": msg, "title": "Docker Compose can't use this file",
+             "why": "Docker Compose stopped at this point. Its message below says what it expected; the server checks run once it's fixed."}
+    if a := re.search(r"\.([\w-]+) must be a mapping", msg):
+        key = a.group(1)
+        issue.update(title=f"{key} is written in the wrong shape", why=f"Put each entry on its own line under {key}:, either as NAME: value or as - NAME=value.")
+    elif a := re.search(r"\.([\w-]+) false schema", msg):
+        prop = a.group(1)
+        issue.update(title=f"{prop} isn't a setting Compose knows", why="Check its spelling and its indenting: a key indented one level too far or too little lands in the wrong place.")
+    elif a := re.search(r"([\w.-]+)\.(ports|volumes|environment|networks|labels|command|depends_on) must be a (?:array|list)", msg):
+        key = a.group(2)
+        issue.update(title=f"{key} must be a list", why=f'Each entry goes on its own line under {key}:, starting with "- ". Docker stops here, so the server checks run once this is fixed.')
+        L = text.split("\n")
+        if line and re.match(rf"^\s*{key}:\s*\S", L[line - 1]):
+            issue["fix"] = {"type": "to_list", "line": line, "label": "Rewrite As A List"}
+    elif a := re.search(r"Additional property ([\w.-]+) is not allowed", msg):
+        prop = a.group(1)
+        if path:
+            line = key_line(text, path + [prop]) or line
+        issue.update(line=line, title=f"{prop} isn't a setting Compose knows", why="Check its spelling and its indenting: a key indented one level too far or too little lands in the wrong place.")
+    elif "yaml:" in msg or "mapping values are not allowed" in msg or "did not find expected" in msg:
+        issue.update(title="The file isn't valid YAML", why="Usually the indenting, a missing colon, or an unclosed quote on or just above this line. YAML only allows spaces for indenting, never tabs.")
+        if "\t" in text:
+            issue["fix"] = {"type": "tabs", "label": "Replace Tabs With Spaces"}
+    elif a := re.search(r"refers to undefined (network|volume|config|secret) ([\w.-]+)", msg):
+        kind, n = a.groups()
+        line = first_line(text, n) or line
+        issue.update(line=line, title=f"{kind.title()} {n} isn't declared", why=f"A service uses the {kind} {n}, but the file has no top-level {kind}s: entry for it. Add it there, or mark it external: true if it already exists.")
+    elif "no service" in msg.lower() or "empty compose file" in msg.lower() or "services must be a mapping" in msg:
+        issue.update(title="The file has no services", why="A compose file needs a services: section with at least one service under it.")
+    elif "invalid interpolation format" in msg:
+        issue.update(title="A ${…} variable is written wrong", why="Variables are written ${NAME} or ${NAME:-default}. A literal $ has to be written $$.")
+    elif "depends on undefined service" in msg or "depends_on" in msg:
+        issue.update(title="A service waits for one that isn't in the file", why="depends_on names a service this file doesn't define. Check the spelling, or remove it.")
+    return issue
+
+
+# ---------------- the server checks, in plain words ----------------
+def explain(text, i, name):
+    c, svc = i["code"], i.get("svc")
+    out = {"kind": i["kind"], "line": 0}
+    if c == "env":
+        v = i["var"]
+        out.update(line=first_line(text, "${" + v) or first_line(text, "$" + v), title=f"{v} isn't set",
+                   why=f"The file uses ${{{v}}}, but it has no value here, so the container would get an empty string. Add it under Environment.",
+                   src=f'The "{v}" variable is not set. Defaulting to a blank string.', fix={"type": "env", "name": v, "label": f"Add {v}"})
+    elif c == "dollar":
+        out.update(line=i["line"], title=f"$ signs in {i['key'] or 'this value'} are read as variables",
+                   why="Compose treats $name as a variable, so this value would be cut short where a $ is followed by a letter. "
+                       "Write each $ as $$ to keep it exactly as typed. Common in bcrypt hashes and passwords.",
+                   src=f'The "{i["var"]}" variable is not set. Defaulting to a blank string.',
+                   fix={"type": "dollar", "line": i["line"], "label": "Write $ As $$"})
+    elif c == "net_driver":
+        out.update(line=find_in(text, ["networks", i["net"]], "driver"), title=f"Network driver {i['driver']} isn't available",
+                   why=f"Docker on this server has these drivers: {', '.join(i['have'])}. Use bridge for a normal private network.")
+    elif c == "net_swarm":
+        out.update(line=find_in(text, ["networks", i["net"]], "overlay"), title=f"{i['net']} needs Docker Swarm",
+                   why="Overlay networks span several servers and only work when this server is in a swarm. Use bridge for a network on this server only.")
+    elif c == "net_ifname_bad":
+        ln = find_in(text, ["networks", i["net"]], i["ifname"])
+        out.update(line=ln, title=f"Bridge name {i['ifname']} can't be used",
+                   why="Linux interface names are at most 15 characters, using letters, numbers, - _ and . only. Docker would refuse to create it.",
+                   fix={"type": "replace", "line": ln, "from": i["ifname"], "to": i["to"], "label": f"Use {i['to']}"} if ln and i.get("to") else None)
+    elif c == "net_ifname_used":
+        ln = find_in(text, ["networks", i["net"]], i["ifname"])
+        who = f"The Docker network named {i['owner']} already uses it" if i["owner"] else "The server already has a network interface with that name"
+        out.update(line=ln, title=f"Bridge name {i['ifname']} is taken",
+                   why=f"{who}. Two networks can't share one bridge; Docker would refuse to create {i['net']}.",
+                   fix={"type": "replace", "line": ln, "from": i["ifname"], "to": i["to"], "label": f"Use {i['to']}"} if ln and i.get("to") else None)
+    elif c == "net_subnet_bad":
+        out.update(line=find_in(text, ["networks", i["net"]], i["subnet"]), title=f"{i['subnet']} isn't a valid subnet",
+                   why="A subnet is written as an address and a size, like 172.30.0.0/16.")
+    elif c == "net_subnet_host":
+        ln = find_in(text, ["networks", i["net"]], i["subnet"])
+        out.update(line=ln, title=f"{i['subnet']} should start at {i['to'].split('/')[0]}",
+                   why=f"A subnet must be written with its first address. Docker would refuse {i['subnet']}; the same network is {i['to']}.",
+                   fix={"type": "replace", "line": ln, "from": i["subnet"], "to": i["to"], "label": f"Use {i['to']}"} if ln else None)
+    elif c == "net_gateway":
+        out.update(line=find_in(text, ["networks", i["net"]], i["gateway"]), title=f"Gateway {i['gateway']} isn't usable",
+                   why=f"The gateway must be an address inside {i['subnet']}, and not its first or last address.")
+    elif c == "net_range":
+        out.update(line=find_in(text, ["networks", i["net"]], i["range"]), title=f"ip_range {i['range']} is outside the subnet",
+                   why=f"ip_range is the part of {i['subnet']} Docker hands out automatically, so it must sit inside it.")
+    elif c in ("net_overlap", "net_route", "net_twin"):
+        ln = find_in(text, ["networks", i["net"]], i["subnet"])
+        if c == "net_overlap":
+            title, why = f"Subnet {i['subnet']} is already used", f"The Docker network named {i['other']} already covers these addresses. Two networks can't overlap, so Docker would refuse to create {i['net']}."
+        elif c == "net_route":
+            title, why = f"Subnet {i['subnet']} clashes with the server's own network", f"The server reaches {i['route']} through {i['iface']}. A Docker network with the same addresses would cut the server off from those devices."
+        else:
+            title, why = f"Subnet {i['subnet']} is used twice in this file", f"{i['net']} and {i['other']} overlap. Give each network its own range."
+        out.update(line=ln, title=title, why=why + (f" {i['to']} is free." if i.get("to") else ""),
+                   fix={"type": "replace", "line": ln, "from": i["subnet"], "to": i["to"], "label": f"Use {i['to']}"} if ln and i.get("to") else None)
+    elif c == "net_changed":
+        out.update(line=key_line(text, ["networks", i["net"]]), title=f"Network {i['real']} exists with other settings",
+                   why=f"Docker can't change a network in place ({'; '.join(i['diff'])}). Compose will stop with an error unless the old network is removed first: take the deployment down, then deploy again.")
+    elif c.startswith("ip_"):
+        ln = find_in(text, ["services", svc, "networks", i["net"]], i["ip"]) or first_line(text, i["ip"])
+        fx = {"type": "replace", "line": ln, "from": i["ip"], "to": i["to"], "label": f"Use {i['to']}"} if ln and i.get("to") else None
+        T = {
+            "ip_bad": (f"{i['ip']} isn't a valid address", "Write it as four numbers 0-255 with dots, like 172.30.0.10."),
+            "ip_scale": (f"{svc} can't have a fixed address and {i.get('n')} copies", "Each copy needs its own address. Remove the fixed address, or run one copy."),
+            "ip_v6": (f"{i['net']} has no IPv6", f"{svc} asks for an IPv6 address, but {i['net']} doesn't have enable_ipv6: true and an IPv6 subnet."),
+            "ip_nosubnet": (f"{i['net']} has no fixed subnet", ("Docker only gives fixed addresses on networks made with a subnet of their own. "
+                            + ("This network is made elsewhere; recreate it with a subnet, or drop the fixed address." if i.get("external") else
+                               f"Add ipam: config: - subnet: … to {i['net']}, or drop the fixed address."))),
+            "ip_outside": (f"{i['ip']} is outside {i['net']}", f"{i['net']} uses {i.get('subnet')}, so {svc} can't get {i['ip']}."),
+            "ip_reserved": (f"{i['ip']} is the network's {i.get('what')} address", f"That address belongs to the network itself, so no container can have it."),
+            "ip_dup": (f"{i['ip']} is given twice", f"{i.get('other')} and {svc} both ask for {i['ip']} on {i['net']}. Each container needs its own address."),
+            "ip_taken": (f"{i['ip']} is already in use", f"{i.get('owner')} has {i['ip']} on {i['net']} right now, so {svc} couldn't start."),
+            "ip_in_range": (f"{i['ip']} is in the automatic range", "Docker hands out addresses from ip_range to other containers too, so this one could be taken later. Pick an address outside ip_range."),
+        }[c]
+        out.update(line=ln, title=T[0], why=T[1] + (f" {i['to']} is free." if i.get("to") and c != "ip_scale" else ""), fix=fx)
+    elif c == "version":
+        ln = key_line(text, ["version"])
+        out.update(line=ln, title="version: is no longer used", why="Docker Compose ignores the version line and warns about it. It can be deleted.",
+                   fix={"type": "drop_line", "line": ln, "label": "Delete The Line"} if ln else None)
+    elif c == "name_taken":
+        out.update(field="name", title=f"{name} already exists on this server",
+                   why="Deploying under the same name would take over that deployment's containers. Pick another name, or right-click one of its containers and choose Compose… to change it.")
+    elif c == "port":
+        p = i["port"]
+        ln = find_in(text, ["services", svc, "ports"], f"{p}:") or find_in(text, ["services", svc, "ports"], str(p))
+        who = f"{i['owner']} already uses port {p} on this server" if i["owner"] else f"Something on this server already listens on port {p} (a program, or a container on the host network)"
+        out.update(line=ln, title=f"Port {p} is already used", why=f"{who}, so {svc} couldn't start. Change the left number to a free port; the right one is the port inside the container.",
+                   fix={"type": "port", "line": ln, "from": p, "to": i["free"], "label": f"Use {i['free']} Instead"} if i.get("free") and ln else None)
+    elif c == "port_dup":
+        p = i["port"]
+        out.update(line=find_in(text, ["services", svc, "ports"], f"{p}:"), title=f"Port {p} is used twice in this file",
+                   why=f"Both {i['other']} and {svc} publish port {p}. Only one can have it; change the left number of one of them.")
+    elif c == "cname":
+        ln = key_line(text, ["services", svc, "container_name"])
+        out.update(line=ln, title=f"A container named {i['cname']} already exists",
+                   why="Container names are unique on a server, and that one belongs to something else. Remove container_name to let Compose name it after the deployment, or pick another name.",
+                   fix={"type": "drop_line", "line": ln, "label": "Remove container_name"} if ln else None)
+    elif c == "net_missing":
+        ln = find_in(text, ["networks", i["net"]], "external")
+        have = ", ".join(i["have"]) or "none"
+        out.update(line=ln, title=f"Network {i['real']} doesn't exist",
+                   why=f"external: true means the network must already be there, made by something else. This server has: {have}. Pick one of those, or let this deployment create it.",
+                   src=f"network {i['real']} declared as external, but could not be found",
+                   fix={"type": "drop_line", "line": ln, "label": "Let This Deployment Create It"} if ln and "external" in text.split("\n")[ln - 1] else None)
+    elif c == "net_shared":
+        out.update(line=key_line(text, ["networks", i["net"]]), title=f"Network {i['real']} already exists",
+                   why="It was made by something else, so this deployment will join it instead of making its own. Fine if that's what you want.")
+    elif c == "vol_missing":
+        out.update(line=key_line(text, ["volumes", i["vol"]]), title=f"Volume {i['real']} doesn't exist",
+                   why="external: true means the volume must already be there. Create it first, or remove external: true to let this deployment create it.")
+    elif c == "vol_shared":
+        out.update(line=key_line(text, ["volumes", i["vol"]]), title=f"Volume {i['real']} already exists",
+                   why="It belongs to something else, so this deployment will use the same data. Fine if that's what you want; otherwise give it another name.")
+    elif c == "dir":
+        out.update(line=first_line(text, i["path"]), title=f"Folder {i['path']} doesn't exist",
+                   why="Docker would create it owned by root, and many images can't write to a root-owned folder. Create it first so it belongs to your user."
+                       + (" Its parent folder needs admin rights, so Pi Pilot creates it with sudo and then hands it to your user." if i.get("sudo") else ""),
+                   fix={"type": "mkdir", "path": i["path"], "label": "Create The Folder"})
+    elif c == "save":
+        out.update(title="Pi Pilot can't save the file there", why=f"{i['path']} isn't writable by the user Pi Pilot signs in as, so the file can't be written.")
+    elif c == "img_missing":
+        out.update(line=key_line(text, ["services", svc, "image"]), title=f"Image {i['image']} isn't on its registry",
+                   why="That name or tag doesn't exist, so the pull would fail. Check the spelling and the version after the colon.")
+    elif c == "img_unknown":
+        if i.get("local"):
+            out.update(line=key_line(text, ["services", svc, "image"]), title=f"{i['image']} isn't on this server",
+                       why="It looks like an image built on another machine (Compose names builds <project>-<service>), and Docker Hub has no public image by that name. "
+                           "Build it or load it on this server first (docker load), or point image: at a registry.")
+        else:
+            out.update(line=key_line(text, ["services", svc, "image"]), title=f"Couldn't check {i['image']}",
+                       why=f"{i['why']}. If it's a private image, the server's saved Docker login is used when it's pulled.")
+    else:
+        out.update(title="Check", why=json.dumps(i)[:200])
+    if not out.get("fix"):
+        out.pop("fix", None)
+    return out
+
+
+PASSED = [("docker", "Docker Compose file check"), ("port", "Ports free on the server"), ("cname", "Container names free"),
+          ("net", "Networks: drivers, bridge names and subnets free"), ("ip", "Fixed addresses valid and free"),
+          ("vol", "Volumes: no clash"), ("dir", "Folders exist"), ("env", "Variables set"), ("img", "Image tags on the registry")]
+GROUP = {"port": "port", "port_dup": "port", "cname": "cname", "net_missing": "net", "net_shared": "net", "vol_missing": "vol", "vol_shared": "vol",
+         **{k: "net" for k in ("net_driver", "net_swarm", "net_ifname_bad", "net_ifname_used", "net_subnet_bad", "net_subnet_host", "net_gateway",
+                               "net_range", "net_overlap", "net_route", "net_twin", "net_changed")},
+         **{k: "ip" for k in ("ip_bad", "ip_scale", "ip_v6", "ip_nosubnet", "ip_outside", "ip_reserved", "ip_dup", "ip_taken", "ip_in_range")},
+         "dollar": "env",
+         "dir": "dir", "env": "env", "img_missing": "img", "img_unknown": "img"}
+
+
+def _clean(b, need_name=True):
+    name = str(b.get("name") or "").strip().lower()
+    yml = str(b.get("yaml") or "")
+    if len(yml.encode()) > MAX_YAML:
+        raise HTTPError(413, "The compose file is bigger than 96 KB")
+    if "\x00" in yml:
+        raise HTTPError(400, "The file has binary content")
+    env = []
+    for row in b.get("env") or []:
+        if not isinstance(row, (list, tuple)) or len(row) != 2:
+            raise HTTPError(400, "Bad environment row")
+        k, v = str(row[0]).strip(), str(row[1])
+        if not k:
+            continue
+        if not ENV_RX.match(k):
+            raise HTTPError(400, f"{k[:40]} can't be a variable name: use letters, numbers and _")
+        if "\n" in v or "\r" in v or "\x00" in v:
+            raise HTTPError(400, f"{k}: values can't contain line breaks")
+        env.append([k, v])
+    mode = "edit" if b.get("mode") == "edit" else "new"
+    return name, yml, env, mode
+
+
+async def target(name, mode):
+    """Where the file lives and how it was made, for an edit; None for a new deployment."""
+    if mode == "new":
+        return None
+    p = (await projects()).get(name)
+    if not p:
+        raise HTTPError(404, f"No deployment called {name} on this server")
+    if p["by"] == "portainer":
+        raise HTTPError(409, "Portainer made this deployment: change it in Portainer so the two stay in step")
+    if not p["files"] or not p["dir"]:
+        raise HTTPError(409, "Docker doesn't say which file this deployment came from")
+    return p
+
+
+HASHY = re.compile(r"\$(?:2[aby]?|[156]|argon2\w*|scrypt|pbkdf2[\w-]*)\$")
+
+
+def _dollars(text, found):
+    """A `$` inside a value (bcrypt hash, password) looks like a variable to Compose. Report that once per line, not as unset variables."""
+    L, out, seen = text.split("\n"), [], set()
+    for i in found:
+        if i["code"] == "env" and not any(("${" + i["var"]) in ln for ln in L):
+            k = next((n for n, ln in enumerate(L) if ("$" + i["var"]) in ln), None)
+            if k is not None and (HASHY.search(L[k]) or L[k].count("$") > 1):
+                if k not in seen:
+                    seen.add(k)
+                    m = re.match(r"^\s*-?\s*[\"']?([\w.-]+)[\"']?\s*[:=]", L[k])
+                    out.append({"code": "dollar", "kind": "bad", "line": k + 1, "var": i["var"], "key": m.group(1) if m else ""})
+                continue
+        out.append(i)
+    return out
+
+
+async def run_check(name, yml, env, mode):
+    issues = []
+    if not name:
+        svc = re.search(r"^services:\s*\n+\s+([\w.-]+):", yml, re.M)
+        issues.append({"kind": "bad", "field": "name", "title": "Deployment name is missing",
+                       "why": "Every deployment needs a name. It becomes the tag on all of its containers, networks and volumes, and its folder on the server.",
+                       **({"fix": {"type": "name", "value": svc.group(1).lower(), "label": f"Use {svc.group(1).lower()}"}} if svc and NAME_RX.match(svc.group(1).lower()) else {})})
+    elif not NAME_RX.match(name):
+        issues.append({"kind": "bad", "field": "name", "title": "This name can't be used",
+                       "why": "Use lowercase letters, numbers, - and _, starting with a letter or number. Docker Compose uses it as the project name."})
+    valid = bool(name) and bool(NAME_RX.match(name))
+    p = await target(name, mode) if valid else None
+    r = await remote({"do": "check", "name": name if valid else "pp-check", "yaml": yml, "env": env, "mode": mode,
+                      "dir": p["dir"] if p else None}, timeout=150)
+    if r.get("fatal"):
+        raise HTTPError(409, r["fatal"])
+    found = [i for i in r.get("issues") or [] if valid or i["code"] != "name_taken"]
+    found = _dollars(yml, found)
+    if not r.get("docker_ok"):
+        issues.append(docker_issue(yml, r.get("docker_err", "")))
+        found = [i for i in found if i["code"] in ("env", "version", "dollar")]
+    issues += [explain(yml, i, name) for i in found]
+    groups = {GROUP.get(i["code"]) for i in found}
+    if not r.get("docker_ok"):
+        groups.add("docker")
+    passed = [{"t": t, "wait": not r.get("docker_ok") and k != "docker"} for k, t in PASSED if k not in groups]
+    issues.sort(key=lambda i: (i["kind"] != "bad", i.get("line") or 0))
+    return {"issues": issues, "docker": bool(r.get("docker_ok")), "passed": passed, "summary": r.get("summary"),
+            "ok": not any(i["kind"] == "bad" for i in issues)}
+
+
+SYSTEM_DIRS = ("/proc", "/sys", "/dev", "/boot", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/run", "/var/lib/docker", "/root")
+
+
+def register(app):
+    @app.route("GET", "/api/compose/projects")
+    async def list_projects(req):
+        return json_response({"projects": {k: {"by": v["by"], "containers": v["containers"]} for k, v in (await projects()).items()}})
+
+    @app.route("GET", "/api/compose/file")
+    async def read_file(req):
+        name = (req.query.get("project") or "").strip()
+        p = (await projects()).get(name)
+        if not p:
+            raise HTTPError(404, f"No deployment called {name} on this server")
+        r = await remote({"do": "read", "dir": p["dir"], "files": p["files"], "by": p["by"]}, timeout=40)
+        if r.get("error"):
+            raise HTTPError(409, r["error"])
+        return json_response({"name": name, "by": p["by"], "dir": p["dir"], "file": r["file"], "text": r["text"], "env": r["env"],
+                              "writable": r.get("writable", False), "extra": r.get("extra") or [], "containers": p["containers"]})
+
+    @app.route("POST", "/api/compose/check")
+    async def check(req):
+        name, yml, env, mode = _clean(await req.json())
+        return json_response(await run_check(name, yml, env, mode))
+
+    @app.route("POST", "/api/compose/mkdir")
+    async def mkdir(req):
+        path = str((await req.json()).get("path") or "")
+        if not path.startswith("/") or ".." in path.split("/") or "\x00" in path or len(path) > 400:
+            raise HTTPError(400, "Give a full folder path")
+        r = await remote({"do": "mkdir", "path": path}, timeout=20)
+        if r.get("error") and "ermission" in r["error"]:
+            # the parent belongs to root (e.g. /data): create it with sudo, then hand it to the user Pi Pilot signs in as
+            if any(path == x or path.startswith(x + "/") for x in SYSTEM_DIRS):
+                raise HTTPError(409, f"Pi Pilot won't create folders inside {path.split('/')[1] and '/' + path.split('/')[1]}: pick a folder for data, like /data or /srv")
+            who = (await host.run("printf '%s:%s' \"$(id -un)\" \"$(id -gn)\"", timeout=10)).out.strip()
+            rs = await host.run(f"install -d -o {q(who.split(':')[0])} -g {q(who.split(':')[-1])} -m 755 {q(path)}", sudo=True, timeout=20)
+            if rs.rc != 0:
+                raise HTTPError(409, f"Couldn't create {path}: {(rs.err or rs.out).strip()[:200] or 'sudo was refused'}")
+            return json_response({"ok": True, "sudo": True})
+        if r.get("error"):
+            raise HTTPError(409, r["error"])
+        return json_response({"ok": True})
+
+    @app.route("POST", "/api/compose/deploy")
+    async def deploy(req):
+        b = await req.json()
+        name, yml, env, mode = _clean(b)
+        if not NAME_RX.match(name):
+            raise HTTPError(400, "Give the deployment a name first")
+        p = await target(name, mode)
+        opts = {"pull": b.get("pull", True) is not False, "wait": b.get("wait", True) is not False, "orphans": bool(b.get("orphans"))}
+        job = jobs.start("compose", f"{'Redeploy' if p else 'Deploy'} {name}", lambda j: do_deploy(j, name, yml, env, p, opts),
+                         meta={"name": name, "mode": mode, "steps": STEPS}, unique=False)
+        return json_response({"job": job.id})
+
+
+async def stream_cmd(job, cmd, on_line=None, timeout=900):
+    proc = await host.process(cmd + " 2>&1")
+    tail = []
+    try:
+        async def read():
+            async for ln in proc.lines():
+                ln = ln.rstrip()
+                if not ln:
+                    continue
+                job.log(ln)
+                tail.append(ln)
+                del tail[:-30]
+                if on_line:
+                    on_line(ln)
+        await asyncio.wait_for(read(), timeout)
+        code = await proc.wait()
+    finally:
+        proc.close()
+    return code, tail
+
+
+def _plain_fail(tail):
+    t = "\n".join(tail)
+    if m := re.search(r"Bind for [\d.:\[\]]*:(\d+) failed: port is already allocated|address already in use.*:(\d+)", t):
+        p = m.group(1) or m.group(2)
+        return f"Port {p} was taken by something else while deploying. Change the left number of that port in the file to a free one."
+    if "pull access denied" in t or "manifest unknown" in t or "not found: manifest" in t:
+        return "An image couldn't be downloaded: its name or tag is wrong, or it's private."
+    if "no space left on device" in t:
+        return "The server's disk is full."
+    if m := re.search(r"Error response from daemon: (.+)", t):
+        return m.group(1)[:300]
+    return (tail[-1] if tail else "Docker Compose stopped with an error")[:300]
+
+
+async def pull_images(job, st, summary):
+    """Download each image with byte progress (Docker API). Private images fall back to `docker pull`, which uses the
+    server's saved logins; an image that can't be downloaded but is already on the server (built there) is used as is."""
+    svcs = summary.get("img_svcs") or {}
+    items = [{"image": i, "names": svcs.get(i, []), "stage": "wait", "total": 0, "dl": 0, "ex": 0, "speed": 0.0, "fresh": None}
+             for i in summary.get("images") or []]
+    st["items"] = items
+    job.set(**st)
+    if not items:
+        job.log("No images to pull: every service is built from source")
+    for it in items:
+        ref = it["image"]
+        try:
+            await pull_one(job, it, items)
+            continue
+        except HostError as e:
+            first = str(e)
+        job.log(f"{ref}: {first}")
+        job.log(f"$ docker pull {ref}")
+        it["stage"] = "check"
+        job.set(items=items)
+        code, tail = await stream_cmd(job, f"docker pull {q(ref)}", timeout=900)
+        if code == 0:
+            it["stage"], it["fresh"] = "done", True
+            job.set(items=items)
+            continue
+        have = (await host.run(f"docker image inspect --format ok {q(ref)}", timeout=20, check=False)).out.strip() == "ok"
+        if have:
+            it["stage"] = "local"
+            job.log(f"{ref}: not on any registry this server can reach; using the copy already on {current().name}")
+            job.set(items=items)
+            continue
+        it["stage"], it["error"] = "error", _plain_fail(tail or first)
+        job.set(items=items)
+        raise RuntimeError(f"Couldn't download {ref}: {_plain_fail(tail or first)}")
+    try:
+        imgcheck.forget(current().id, [i["image"] for i in items])
+    except Exception:
+        pass
+
+
+async def do_deploy(job, name, yml, env, p, opts):
+    t0 = time.time()
+    st = {"step": 0, "steps": STEPS, "skipped": []}
+    job.set(**st)
+
+    def step(i):
+        st["step"] = i
+        job.set(**st)
+
+    # 1) check again: the server may have changed since the user pressed Check
+    job.log(f"$ docker compose -p {name} config --quiet")
+    chk = await run_check(name, yml, env, "edit" if p else "new")
+    bad = [i for i in chk["issues"] if i["kind"] == "bad"]
+    if bad:
+        raise RuntimeError("The file no longer passes the check: " + bad[0]["title"])
+    job.log("File is valid")
+    # 2) save
+    step(1)
+    if p:
+        d, fname = p["dir"], posixpath.basename(p["files"][0])
+        labels = p["by"] == "pp"
+    else:
+        home = (await host.run("printf %s \"$HOME\"", timeout=10)).out.strip() or "~"
+        d, fname, labels = f"{home}/pi-pilot/stacks/{name}", "docker-compose.yml", True
+    sv = await remote({"do": "save", "name": name, "dir": d, "file": fname, "yaml": yml, "env": env,
+                       "labels": chk["summary"] if labels else None}, timeout=40)
+    if sv.get("error"):
+        raise RuntimeError(sv["error"])
+    job.log(f"Wrote {sv['path']}")
+    if sv.get("kept"):
+        job.log(f"Kept the previous file as {sv['kept']}")
+    if sv.get("env"):
+        job.log(f"Wrote .env ({len(env)} variable{'s' if len(env) != 1 else ''})")
+    files = [posixpath.join(d, fname)] + ([posixpath.join(d, OVERRIDE)] if labels else []) + ([f for f in p["files"][1:]] if p else [])
+    base = f"cd {q(d)} && docker compose -p {q(name)} " + " ".join(f"-f {q(f)}" for f in files)
+    # 3) pull
+    step(2)
+    if opts["pull"]:
+        await pull_images(job, st, chk.get("summary") or {})
+    else:
+        st["skipped"].append(2)
+        job.log("Skipped: Pull Images First is off")
+    # 4 + 5) networks, volumes, containers
+    step(3)
+
+    def on_up(ln):
+        if st["step"] < 4 and re.search(r"\bContainer\b", ln):
+            step(4)
+    code, tail = await stream_cmd(job, base + " up -d" + (" --remove-orphans" if opts["orphans"] else ""), on_up)
+    if code != 0:
+        msg = _plain_fail(tail)
+        if not p:
+            await stream_cmd(job, base + " down", timeout=120)
+            msg += " Nothing is left running: the containers that started were removed again. The file is kept."
+        raise RuntimeError(msg)
+    if st["step"] < 4:
+        step(4)
+    # 6) wait until running (and healthy, where there's a health check)
+    step(5)
+    if not opts["wait"]:
+        st["skipped"].append(5)
+        job.log("Skipped: Wait Until Running is off")
+        return {"took": round(time.time() - t0), "dir": d}
+    deadline, steady, shown, told = time.time() + 150, None, None, False
+    base_rc, since = {}, time.time() - 5
+    while True:
+        r = await host.run(base + " ps -a --format json", timeout=30)
+        rows = []
+        t = r.out.strip()
+        try:
+            rows = json.loads(t) if t.startswith("[") else [json.loads(x) for x in t.splitlines() if x.strip().startswith("{")]
+        except ValueError:
+            rows = []
+        rcs = {}
+        ids = " ".join(q(x["ID"]) for x in rows if x.get("ID"))
+        if ids:
+            ri = await host.run("docker inspect --format '{{.Name}}|{{.RestartCount}}|{{.State.ExitCode}}|{{.Created}}' " + ids, timeout=30)
+            for ln in ri.out.splitlines():
+                f = ln.strip().lstrip("/").split("|")
+                if len(f) == 4 and f[1].isdigit():
+                    rcs[f[0]] = (int(f[1]), int(f[2]) if f[2].lstrip("-").isdigit() else 0, f[3])
+        for nm, (cnt, _, created) in rcs.items():
+            if nm not in base_rc:
+                # containers this deploy made start from 0; one left untouched keeps whatever count it already had
+                fresh = created[:19] >= time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(since))
+                base_rc[nm] = 0 if fresh else cnt
+        looping = [x for x in rows if rcs.get(x.get("Name"), (0,))[0] > base_rc.get(x.get("Name"), 0)]
+        # most images have no health check: then "running, and still running 10 s later" is the test.
+        # a one-shot service that exits 0 (a migration, an init job) has done its job; a crash loop fails at once.
+        def _code(x):
+            m = re.search(r"\((\d+)\)", x.get("Status") or "")
+            return int(x.get("ExitCode", m.group(1) if m else 1) or 0)
+        done = [x for x in rows if x.get("State") == "exited" and _code(x) == 0]
+        bad_rows = [x for x in rows if (x.get("State") in ("exited", "dead") and x not in done)
+                    or x.get("State") == "restarting" or x.get("Health") == "unhealthy" or x in looping]
+        waiting = [x for x in rows if x.get("State") == "created" or x.get("Health") == "starting"]
+        if rows and not told:
+            told = True
+            plain = [x.get("Service") or x.get("Name") for x in rows if not x.get("Health")]
+            if plain:
+                job.log(f"No health check in {', '.join(plain)}: watching that {'it stays' if len(plain) == 1 else 'they stay'} running for 10 s")
+        if bad_rows:
+            x = bad_rows[0]
+            lg = await host.run(base + f" logs --no-color --tail 12 {q(x.get('Service', ''))}", timeout=30)
+            said = [ln for ln in (lg.out + lg.err).strip().splitlines()[-12:] if ln.strip()]
+            for ln in said:
+                job.log("  " + ln)
+            if x.get("Health") == "unhealthy":
+                why = "failed its health check"
+            elif x.get("State") == "restarting" or x in looping:
+                n = rcs.get(x.get("Name"), (0, 0))
+                code = n[1] or _code(x)
+                why = f"keeps crashing and restarting ({n[0] - base_rc.get(x.get('Name'), 0) or 1} restart{'s' if n[0] - base_rc.get(x.get('Name'), 0) > 1 else ''} so far{f', exit code {code}' if code else ''})"
+            else:
+                why = f"stopped ({x.get('Status', 'exited')})"
+            msg = f"{x.get('Service') or x.get('Name')} {why}. " + ("Its last log lines are above." if said else "It printed nothing to its log before stopping.")
+            if not p:
+                await stream_cmd(job, base + " down", timeout=120)
+                msg += " Nothing is left running: the containers that started were removed again. The file is kept."
+            raise RuntimeError(msg)
+        now_txt = [f"{x.get('Name')} {'finished (exit 0)' if x in done else x.get('State')}{' · ' + x['Health'] if x.get('Health') else ''}" for x in rows]
+        if now_txt != shown:
+            shown = now_txt
+            for t in now_txt:
+                job.log(t)
+        # done only once everything has stayed up for 10 s: a container that starts and exits at once must not pass
+        if rows and not waiting:
+            steady = steady or time.time()
+            if time.time() - steady >= 10:
+                up = len(rows) - len(done)
+                job.log((f"All {up} running for 10 s" if up > 1 else "Running for 10 s" if up else "Nothing left running")
+                        + (f", {len(done)} ran and finished" if done else ""))
+                break
+        else:
+            steady = None
+        if time.time() > deadline:
+            raise RuntimeError("Still starting after 2½ minutes: " + ", ".join(x.get("Service", "") for x in waiting))
+        await asyncio.sleep(3)
+    return {"took": round(time.time() - t0), "dir": d, "running": len(rows)}

@@ -28,6 +28,13 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   containers, copy and paste, a pop-out window and an extra key row on phones.
 - **Admin and read-only users, two-step sign-in.** Authenticator-app codes (TOTP) with recovery codes are required
   for admins; Read Only users may skip them. Risky changes ask for a fresh code first.
+- **Deploy with Compose.** Paste or upload a compose file, name the deployment and press Check: Docker's own validator
+  runs on the server, plus checks for ports in use, container names, networks (driver, bridge name, overlapping
+  subnets, clashes with the server's own network), fixed IP addresses (inside the subnet, not the gateway, not taken),
+  volumes, missing folders, unset variables, `$` signs in hashes and image tags. Each problem shows its line, a plain
+  explanation and, where possible, a one-click fix. Deploy then pulls images with progress, starts everything and waits
+  until it keeps running (and passes its health check, where it has one). Everything it makes is tagged with the
+  deployment's name; stacks made by Compose or Portainer open from the container's menu (Portainer ones view-only).
 - **Automatic container updates.** Per container, or one setting for all: check the registry hourly, every 6 hours,
   daily or weekly, then either **download only** (only the newest image is kept, earlier downloads nothing uses are
   deleted) or **download and redeploy** (Compose containers with `docker compose up -d`, others recreated with exactly
@@ -104,7 +111,7 @@ client's QR image. Pi Pilot never changes a server's firewall to open SSH itself
 | Group | Screens |
 |---|---|
 | Monitor | Processes (sortable, grouped, end/priority, details panel), Performance (CPU time split, caches and flaws; memory detail; disk IOPS and file system; network packets, link and Docker networks; temperature) |
-| Containers | Containers with start, stop, restart, pause, logs, live stats, image update badges, automatic updates, image pull with progress, shell |
+| Containers | Containers with start, stop, restart, pause, logs, live stats, image update badges, automatic updates, image pull with progress, shell, Compose stacks (view, edit, deploy) with coloured stack tags |
 | Network | Network And Routing (interfaces, routes, Docker networks map, speed test), Firewall |
 | Manage | Health Check, Updates And Software, Services, Startup, Scheduled Tasks (cron and timers, in plain words), Storage (drives, usage, drive speed test), Backup And Restore, Users And Logins, Logs |
 | System | Hardware, Overclock (Raspberry Pi only, with a trial boot that rolls back), System And Power |

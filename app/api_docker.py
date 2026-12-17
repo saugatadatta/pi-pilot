@@ -53,6 +53,7 @@ def summarize(c):
         "env": len(cfg.get("Env") or []), "mem_limit": hc.get("Memory", 0), "cpus": (hc.get("NanoCpus") or 0) / 1e9,
         "log": (hc.get("LogConfig") or {}).get("Type", ""), "log_opts": (hc.get("LogConfig") or {}).get("Config") or {},
         "compose": labels.get("com.docker.compose.project"), "service": labels.get("com.docker.compose.service"),
+        "stack_dir": labels.get("com.docker.compose.project.working_dir") or "", "stack_pp": "io.pi-pilot.stack" in labels,
         "cmd": mask_cmd(" ".join(cfg.get("Cmd") or [])), "watchtower_schedule": next((e.split("=", 1)[1] for e in cfg.get("Env") or [] if e.startswith("WATCHTOWER_SCHEDULE=")), None),
     }
 
@@ -63,6 +64,66 @@ async def check_name(name):
     r = await host.run("docker ps -a --format '{{.Names}}'", timeout=15)
     if name not in r.out.split():
         raise HTTPError(404, f"No container called {name}")
+
+
+async def pull_one(job, it, items):
+    """Pull one image through the Docker API, keeping it["total"/"dl"/"ex"/"speed"/"stage"] current in job.items."""
+    ref = it["image"]
+    repo, tag = (ref.rsplit(":", 1) if ":" in ref.split("/")[-1] else (ref, "latest"))
+    it["stage"] = "check"
+    job.set(items=items)
+    url = f"http://localhost/v1.41/images/create?fromImage={repo}&tag={tag}"
+    proc = await host.process(f"curl -sS -N --unix-socket /var/run/docker.sock -X POST {q(url)}")
+    layers = {}
+    last_t, last_b = time.monotonic(), 0
+    status_line = ""
+    try:
+        async for ln in proc.lines():
+            try:
+                ev = json.loads(ln)
+            except ValueError:
+                continue
+            if ev.get("error"):
+                raise HostError(ev["error"])
+            lid, st, pd = ev.get("id"), ev.get("status", ""), ev.get("progressDetail") or {}
+            if st.startswith("Status:") or st.startswith("Digest:"):
+                status_line = st if st.startswith("Status:") else status_line
+                job.log(f"{ref}: {st}")
+                continue
+            if not lid or lid == tag:
+                continue
+            L = layers.setdefault(lid, {"total": 0, "dl": 0, "ex": 0})
+            if st == "Downloading" and pd.get("total"):
+                L["total"], L["dl"] = pd["total"], pd.get("current", 0)
+                it["stage"] = "dl"
+            elif st in ("Download complete", "Verifying Checksum"):
+                L["dl"] = L["total"]
+            elif st == "Extracting" and pd.get("total"):
+                L["total"] = L["total"] or pd["total"]
+                L["dl"] = L["total"]
+                L["ex"] = pd.get("current", 0)
+                it["stage"] = "ex"
+            elif st == "Pull complete":
+                L["dl"] = L["ex"] = L["total"]
+            elif st == "Already exists":
+                layers.pop(lid, None)
+            it["total"] = sum(x["total"] for x in layers.values())
+            it["dl"] = sum(x["dl"] for x in layers.values())
+            it["ex"] = sum(x["ex"] for x in layers.values())
+            now = time.monotonic()
+            if now - last_t >= 0.5:
+                moved = (it["ex"] if it["stage"] == "ex" else it["dl"])
+                it["speed"] = max(0.0, (moved - last_b) / (now - last_t))
+                last_t, last_b = now, moved
+                job.set(items=items)
+        await proc.wait()
+    finally:
+        proc.close()
+    it["fresh"] = "Downloaded newer image" in status_line
+    it["stage"] = "done" if it["fresh"] else "same"
+    it["dl"] = it["ex"] = it["total"]
+    job.log(f"{ref}: {'newer image downloaded' if it['fresh'] else 'already up to date'}")
+    job.set(items=items)
 
 
 def register(app):
@@ -229,63 +290,8 @@ def register(app):
         items = [{"image": i["image"], "names": i["names"], "stage": "wait", "total": 0, "dl": 0, "ex": 0, "speed": 0.0, "fresh": None}
                  for i in images]
         job.set(items=items)
-        for it, src in zip(items, images):
-            ref = it["image"]
-            repo, tag = (ref.rsplit(":", 1) if ":" in ref.split("/")[-1] else (ref, "latest"))
-            it["stage"] = "check"
-            job.set(items=items)
-            url = f"http://localhost/v1.41/images/create?fromImage={repo}&tag={tag}"
-            proc = await host.process(f"curl -sS -N --unix-socket /var/run/docker.sock -X POST {q(url)}")
-            layers = {}
-            last_t, last_b = time.monotonic(), 0
-            status_line = ""
-            try:
-                async for ln in proc.lines():
-                    try:
-                        ev = json.loads(ln)
-                    except ValueError:
-                        continue
-                    if ev.get("error"):
-                        raise HostError(ev["error"])
-                    lid, st, pd = ev.get("id"), ev.get("status", ""), ev.get("progressDetail") or {}
-                    if st.startswith("Status:") or st.startswith("Digest:"):
-                        status_line = st if st.startswith("Status:") else status_line
-                        job.log(f"{ref}: {st}")
-                        continue
-                    if not lid or lid == tag:
-                        continue
-                    L = layers.setdefault(lid, {"total": 0, "dl": 0, "ex": 0})
-                    if st == "Downloading" and pd.get("total"):
-                        L["total"], L["dl"] = pd["total"], pd.get("current", 0)
-                        it["stage"] = "dl"
-                    elif st in ("Download complete", "Verifying Checksum"):
-                        L["dl"] = L["total"]
-                    elif st == "Extracting" and pd.get("total"):
-                        L["total"] = L["total"] or pd["total"]
-                        L["dl"] = L["total"]
-                        L["ex"] = pd.get("current", 0)
-                        it["stage"] = "ex"
-                    elif st == "Pull complete":
-                        L["dl"] = L["ex"] = L["total"]
-                    elif st == "Already exists":
-                        layers.pop(lid, None)
-                    it["total"] = sum(x["total"] for x in layers.values())
-                    it["dl"] = sum(x["dl"] for x in layers.values())
-                    it["ex"] = sum(x["ex"] for x in layers.values())
-                    now = time.monotonic()
-                    if now - last_t >= 0.5:
-                        moved = (it["ex"] if it["stage"] == "ex" else it["dl"])
-                        it["speed"] = max(0.0, (moved - last_b) / (now - last_t))
-                        last_t, last_b = now, moved
-                        job.set(items=items)
-                await proc.wait()
-            finally:
-                proc.close()
-            it["fresh"] = "Downloaded newer image" in status_line
-            it["stage"] = "done" if it["fresh"] else "same"
-            it["dl"] = it["ex"] = it["total"]
-            job.log(f"{ref}: {'newer image downloaded' if it['fresh'] else 'already up to date'}")
-            job.set(items=items)
+        for it in items:
+            await pull_one(job, it, items)
         fresh = [i for i in items if i["fresh"]]
         imgcheck.forget(current().id, [i["image"] for i in items])
         return {"fresh": [n for i in fresh for n in i["names"]], "bytes": sum(i["total"] for i in fresh)}
