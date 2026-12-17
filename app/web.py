@@ -77,6 +77,22 @@ class Request:
         return data
 
 
+# Read Only users never see addresses: IPv4, IPv6 and MAC addresses in replies and live streams are blanked.
+_IP4 = re.compile(r"(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:/\d{1,2})?(?![\w.])")
+_HEX = r"[0-9A-Fa-f]{1,4}"
+_IP6 = re.compile(r"(?<![\w:.])(?:(?:" + _HEX + r":){3,7}" + _HEX + r"|(?:" + _HEX + r":){0,6}" + _HEX + r"?::(?:" + _HEX + r"(?::" + _HEX + r")*)?)(?:/\d{1,3})?(?![\w:])")
+HIDDEN = "Hidden"
+
+
+def redact(text, extra=()):
+    text = _IP6.sub(lambda m: HIDDEN if ("::" in m.group(0) or m.group(0).count(":") >= 3) else m.group(0), text)
+    text = _IP4.sub(lambda m: m.group(0) if m.group(0).split("/")[0] in ("0.0.0.0", "127.0.0.1") else HIDDEN, text)
+    for word in extra:
+        if word and len(word) > 3:
+            text = text.replace(word, HIDDEN)
+    return text
+
+
 class Response:
     def __init__(self, status=200, body=b"", ctype="application/json", headers=None):
         self.status, self.body, self.ctype = status, body, ctype
@@ -194,6 +210,8 @@ class App:
         return Response(200, data, ctype)
 
     async def send(self, writer, req, res):
+        if isinstance(res, Response) and getattr(req, "redact", None) is not None and res.ctype.startswith("application/json"):
+            res.body = redact(res.body.decode("utf-8", "replace"), req.redact).encode()
         if isinstance(res, SSE):
             head = ["HTTP/1.1 200 OK", "Content-Type: text/event-stream; charset=utf-8", "Cache-Control: no-store",
                     "Connection: keep-alive", "X-Accel-Buffering: no"]
@@ -212,6 +230,8 @@ class App:
                     except StopAsyncIteration:
                         break
                     payload = data if isinstance(data, str) else json.dumps(data, separators=(",", ":"), default=str)
+                    if getattr(req, "redact", None) is not None:
+                        payload = redact(payload, req.redact)
                     msg = (f"event: {ev}\n" if ev else "") + "".join(f"data: {ln}\n" for ln in payload.split("\n")) + "\n"
                     writer.write(msg.encode())
                     await writer.drain()

@@ -217,7 +217,7 @@ function brief(s) {
   if (s.temp) bits.push(`${Math.round(s.temp)} °C`);
   return bits.join(" · ") || "Online";
 }
-const addr = s => `${s.user}@${s.host}${s.port !== 22 ? ":" + s.port : ""}`;
+const addr = s => s.host ? `${s.user}@${s.host}${s.port !== 22 ? ":" + s.port : ""}` : (s.os || "Server");
 const dot = s => `<i class="sdot ${!s.watch ? "" : s.online ? (s.alert_level === "bad" ? "bad" : "ok") : "bad"}"></i>`;
 const bubble = s => s.alerts ? `<span class="bubble ${s.alert_level === "bad" ? "bad" : "warn"}">${s.alerts > 99 ? "99+" : s.alerts}</span>` : "";
 
@@ -225,9 +225,9 @@ const bubble = s => s.alerts ? `<span class="bubble ${s.alert_level === "bad" ? 
 function saveTabs() { try { localStorage.setItem("pp-tabs", JSON.stringify({ tabs: TABS, active: ACTIVE })); } catch { /* private */ } }
 function renderTabs() {
   const html = TABS.map(id => {
-    if (id === "settings") return `<button class="stab ${ACTIVE === id ? "on" : ""}" data-tab="settings">${ico("cog").replace('class="ico"', 'class="ico sico"')}<span class="sname"><b>App Settings</b><small>Servers, Users, Account</small></span><span class="tx" aria-label="Close tab">${ico("x")}</span></button>`;
+    if (id === "settings") return `<button class="stab ${ACTIVE === id ? "on" : ""}" data-tab="settings">${ico("cog").replace('class="ico"', 'class="ico sico"')}<span class="sname"><b>${ME.role === "admin" ? "App Settings" : "My Account"}</b><small>${ME.role === "admin" ? "Servers, Users, Account" : "Password, Two-Step, Theme"}</small></span><span class="tx" aria-label="Close tab">${ico("x")}</span></button>`;
     const s = byId(id); if (!s) return "";
-    const sub = s.online || !s.watch ? `${s.host}` : "Offline";
+    const sub = s.online || !s.watch ? `${s.host || s.os || "Online"}` : "Offline";
     return `<button class="stab ${ACTIVE === id ? "on" : ""}" data-tab="${esc(id)}" data-tip="${esc(addr(s) + " · " + line(s))}">${dot(s)}<span class="sname"><b>${esc(s.name)}</b><small class="${s.online || !s.watch ? "" : "err-t"}">${esc(sub)}</small></span>${bubble(s)}<span class="tx" aria-label="Close tab">${ico("x")}</span></button>`;
   }).join("");
   $("#stabs").innerHTML = html + `<button class="newtab" id="newTab" aria-label="Open a server" data-tip="Open A Server">${ico("plus")}</button>`;
@@ -254,7 +254,7 @@ function openTab(id) {
   $$("#stage > [data-pane]").forEach(p => p.classList.toggle("on", p.dataset.pane === id));
   if (id === "settings") loadSettings();
   renderTabs(); saveTabs(); closeAll();
-  document.title = id === "settings" ? "App Settings · Pi Pilot" : id === "welcome" ? "Pi Pilot" : `${byId(id).name} · Pi Pilot`;
+  document.title = id === "settings" ? (ME.role === "admin" ? "App Settings" : "My Account") + " · Pi Pilot" : id === "welcome" ? "Pi Pilot" : `${byId(id).name} · Pi Pilot`;
 }
 function closeTab(id) {
   const i = TABS.indexOf(id); if (i < 0) return;
@@ -273,7 +273,7 @@ function welcome() {
 // ===================== server list (in the Pi Pilot menu) =====================
 function renderLauncher() {
   const q = $("#lSearch").value.trim().toLowerCase();
-  const list = SERVERS.filter(s => !q || (s.name + " " + s.host + " " + s.os).toLowerCase().includes(q));
+  const list = SERVERS.filter(s => !q || (s.name + " " + (s.host || "") + " " + (s.os || "")).toLowerCase().includes(q));
   $("#lgrid").innerHTML = list.map(s => `<button class="amsrv ${s.online ? "" : "off"} ${s.watch ? "" : "paused"} ${ACTIVE === s.id ? "cur" : ""}" data-open="${esc(s.id)}">${dot(s)}<span class="lbody"><b>${esc(s.name)}</b><small>${esc(addr(s))} · ${brief(s)}</small></span>${bubble(s)}</button>`).join("")
     || `<p class="amnone">${SERVERS.length ? "No server matches." : "No servers yet."}</p>`;
   const on = SERVERS.filter(s => s.online).length;
@@ -307,9 +307,11 @@ function goSec(id) {
 }
 $("#setnav").addEventListener("click", e => { const b = e.target.closest("[data-sec]"); if (b) goSec(b.dataset.sec); });
 async function loadSettings() {
-  renderServers(); renderAccount();
+  renderAccount();
+  if (ME.role !== "admin") { goSec("s-account"); return; }   // Read Only: their own account and the theme, nothing else
+  renderServers();
   try { SETTINGS = await api("/api/app/settings"); renderMonitoring(); } catch (e) { toast(e.message, "bad"); }
-  if (ME.role === "admin") {
+  {
     api("/api/app/key").then(k => { $("#keyLine").textContent = k.line; $("#keyFp").textContent = `Fingerprint ${k.fingerprint}`; $("#keyAside").textContent = `On ${k.used_by} Server${k.used_by === 1 ? "" : "s"}`; }).catch(() => {});
     loadUsers();
   }
@@ -461,21 +463,28 @@ function renderUsers() {
       : u.totp_skip ? `<span class="st off">Off</span><small class="sub2">Read Only, chose to skip it</small>`
       : `<span class="st warn">Not Set Up Yet</span><small class="sub2">${u.otp_exp ? `Sets it up at first sign-in · one-time password ends in ${Math.max(1, Math.round((u.otp_exp - Date.now() / 1000) / 3600))} h` : "Sets it up at next sign-in"}</small>`;
     const last = u.last ? `${ago(u.last.t)}<small class="sub2">${esc(u.last.ua || "")}${u.last.ip ? " · " + esc(u.last.ip) : ""}</small>` : `<span class="muted">Never</span>`;
+    const srv = u.role === "admin" ? `<span class="muted">All Servers</span>`
+      : (u.servers || []).length ? esc(u.servers.map(i => byId(i)?.name || i).join(", ")) : `<span class="st warn">None</span><small class="sub2">Choose some from ⋯</small>`;
     return `<tr class="${u.pending ? "is-pending" : ""}"><td><span class="srow"><span class="av" style="background:${avColor(u.name)}">${esc(u.name[0])}</span><span><b>${esc(u.name)}${u.me ? ' <em class="you">You</em>' : ""}</b><small class="dadded">Added ${ago(u.created).toLowerCase()}${u.created_by ? " by " + esc(u.created_by) : ""}</small><small class="mrole">${u.role === "admin" ? "Admin" : "Read Only"}</small></span></span></td>
-      <td>${role}</td><td>${ts}</td><td>${last}</td><td class="acts"><button class="iconbtn" data-umenu="${esc(u.name)}" aria-label="More for ${esc(u.name)}">${ico("dots")}</button></td></tr>`;
+      <td>${role}</td><td>${srv}</td><td>${ts}</td><td>${last}</td><td class="acts"><button class="iconbtn" data-umenu="${esc(u.name)}" aria-label="More for ${esc(u.name)}">${ico("dots")}</button></td></tr>`;
   }).join("");
 }
 $("#userBody").addEventListener("click", e => {
   const b = e.target.closest("[data-umenu]"); if (!b) return;
   e.stopPropagation();
   const u = USERS.find(x => x.name === b.dataset.umenu);
-  rowMenu(b, [["role", u.role === "admin" ? "Make Read Only" : "Make Admin", "shield", "", u.me], ["reset", "Reset Two-Step Sign-In…", "refresh", "", u.me || !u.totp],
+  rowMenu(b, [["role", u.role === "admin" ? "Make Read Only" : "Make Admin", "shield", "", u.me], ["servers", "Choose Servers…", "server", "", u.role !== "ro"], ["reset", "Reset Two-Step Sign-In…", "refresh", "", u.me || !u.totp],
     ["otp", "New One-Time Password…", "key", "", u.me], ["signout", "Sign Out Everywhere", "logout"], "-", ["remove", "Remove User…", "trash", "danger", u.me]], k => userAction(u, k));
 });
 async function userAction(u, k) {
   const base = `/api/app/users/${encodeURIComponent(u.name)}`;
   try {
     if (k === "role") { const role = u.role === "admin" ? "ro" : "admin"; await api(base + "/role", { role }); toast(`${u.name} is now ${role === "admin" ? "an admin" : "read only"}`, "ok"); }
+    else if (k === "servers") {
+      await gdlg({ title: `Servers ${u.name} Can Open`, ok: "Save",
+        html: `<p>Read Only users see only these servers. Their addresses and sign-in details stay hidden either way.</p>${srvPick(u.servers || [])}`,
+        run: async b => { await api(base + "/servers", { servers: picked(b) }); toast(`Saved ${u.name}'s servers`, "ok"); } });
+    }
     else if (k === "signout") { await api(base + "/signout", {}); toast(`${u.name} signed out everywhere`, "ok"); }
     else if (k === "reset") {
       await gdlg({ title: `Reset ${u.name}'s Two-Step Sign-In?`, ok: "Reset", cls: "btn danger",
@@ -503,12 +512,27 @@ $("#addUserBtn").addEventListener("click", () => {
     html: `<p>They sign in with this name and a one-time password, then set up two-step sign-in on their own phone.</p>
       <label class="field"><span>User Name</span><input class="search plainin" id="nuName" placeholder="mira" autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="32"></label>
       <div class="field"><span>Role</span><div class="rolepick"><label><input type="radio" name="nurole" value="ro" checked><span><b>Read Only</b><small>Sees everything, changes nothing.</small></span></label>
-      <label><input type="radio" name="nurole" value="admin"><span><b>Admin</b><small>Full control, including users.</small></span></label></div></div>`,
+      <label><input type="radio" name="nurole" value="admin"><span><b>Admin</b><small>Full control, including users.</small></span></label></div></div>
+      <div id="nuSrv">${srvPick([])}</div>`,
     run: async b => {
       const role = $("input[name=nurole]:checked", b).value, name = $("#nuName", b).value.trim().toLowerCase();
-      const d = await api("/api/app/users", { name, role }); loadUsers(); setTimeout(() => showOtp(name, d.password), 50);
+      const d = await api("/api/app/users", role === "ro" ? { name, role, servers: picked(b) } : { name, role }); loadUsers(); setTimeout(() => showOtp(name, d.password), 50);
     } });
 });
+
+// one switch per server: which servers a Read Only user may open
+function srvPick(sel) {
+  return `<div class="field srvpick"><span>Servers They Can Open <button type="button" class="linkbtn" data-pick-all>Select All</button></span><div class="pickrows">${
+    SERVERS.map(s => `<div class="pickrow">${dot(s)}<span><b>${esc(s.name)}</b><small>${esc(s.os || "")}</small></span><button type="button" class="switch" role="switch" aria-checked="${sel.includes(s.id)}" data-pick="${esc(s.id)}" aria-label="${esc(s.name)}"></button></div>`).join("")
+    || `<p class="muted">No servers yet.</p>`}</div></div>`;
+}
+const picked = b => $$("[data-pick]", b).filter(x => x.getAttribute("aria-checked") === "true").map(x => x.dataset.pick);
+$("#gBody").addEventListener("click", e => {
+  const sw = e.target.closest("[data-pick]");
+  if (sw) { sw.setAttribute("aria-checked", sw.getAttribute("aria-checked") !== "true"); return; }
+  if (e.target.closest("[data-pick-all]")) { const all = $$("#gBody [data-pick]"); const on = all.some(x => x.getAttribute("aria-checked") !== "true"); all.forEach(x => x.setAttribute("aria-checked", on)); }
+});
+$("#gBody").addEventListener("change", e => { if (e.target.name === "nurole") $("#nuSrv").hidden = e.target.value !== "ro"; });
 
 // ===================== Add Server =====================
 const ADD = { busy: false, job: null, fp: "", es: null };

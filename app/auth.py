@@ -59,7 +59,8 @@ WORDS = ("acorn amber anchor apple arrow aspen atlas autumn badge bamboo banjo b
 RISKY = ("/api/app/users", "/api/app/key", "/api/users/keys", "/api/overclock/apply", "/api/overclock/stock",
          "/api/overclock/settings", "/api/firewall/enable", "/api/firewall/disable", "/api/firewall/port")
 RO_ALLOWED_POST = ("/api/auth/", "/api/notes/read")
-RO_BLOCKED_GET = ("/api/term", "/api/backup/download", "/api/app/users", "/api/app/key")
+RO_BLOCKED_GET = ("/api/term", "/api/backup", "/api/app/", "/api/users", "/api/logs/export")   # GET /api/app/servers is let through below
+RO_OPEN_GET = ("/api/app/servers",)
 
 
 def _write(path, obj):
@@ -374,8 +375,9 @@ class Auth:
             if req.role != "admin":
                 if req.method not in ("GET", "HEAD") and not p.startswith(RO_ALLOWED_POST):
                     raise HTTPError(403, "Read-only users can't make changes")
-                if p.startswith(RO_BLOCKED_GET):
+                if (p.startswith(RO_BLOCKED_GET) or p.endswith("/logs.txt")) and p not in RO_OPEN_GET:
                     raise HTTPError(403, "Read-only users can't open this")
+                req.redact = ()   # every reply to a Read Only user has addresses blanked
             elif req.method not in ("GET", "HEAD"):
                 mode = self.settings()["stepup"]
                 risky = p.startswith(RISKY) or (p.startswith("/api/app/servers") and not p.endswith("/test")) or mode == "all"
@@ -396,7 +398,27 @@ def _user_view(name, u, me):
             "created": u.get("created"), "created_by": u.get("created_by", ""), "last": u.get("last"),
             "pending": bool(u.get("must_change") or (not u.get("totp") and not (u["role"] == "ro" and u.get("totp_skip")))),
             "totp_skip": bool(u["role"] == "ro" and u.get("totp_skip") and not u.get("totp")),
+            "servers": list(u.get("servers") or []) if u["role"] == "ro" else None,
             "otp_exp": otp.get("exp") if otp.get("exp", 0) > time.time() else None}
+
+
+def allowed_servers(user):
+    """Server ids a user may open: every server for an admin, only the ones an admin chose for Read Only."""
+    import servers as srv   # late: servers doesn't need auth, auth needs the registry only here
+    u = auth.users.get(user) or {}
+    ids = list(srv.registry.servers)
+    return ids if u.get("role") == "admin" else [i for i in (u.get("servers") or []) if i in srv.registry.servers]
+
+
+def _server_ids(b):
+    import servers as srv
+    ids = b.get("servers")
+    if not isinstance(ids, list) or any(not isinstance(i, str) for i in ids):
+        raise HTTPError(400, "Choose the servers as a list")
+    bad = [i for i in ids if i not in srv.registry.servers]
+    if bad:
+        raise HTTPError(400, "One of those servers isn't in Pi Pilot")
+    return list(dict.fromkeys(ids))
 
 
 def _admins_with_2fa(exclude=None):
@@ -631,14 +653,27 @@ def register(app):
             raise HTTPError(409, f"There's already a user called {name}")
         if role not in ("admin", "ro"):
             raise HTTPError(400, "Choose Admin or Read Only")
+        chosen = _server_ids(b) if role == "ro" else None
         pw = one_time_password()
         salt, h, it = _pbkdf(pw)
         auth.users[name] = {"role": role, "salt": "", "hash": "", "iter": ITER, "totp": None, "recovery": [],
                             "created": time.time(), "created_by": req.user, "must_change": True,
                             "otp": {"salt": salt, "hash": h, "iter": it, "exp": time.time() + 86400}}
+        if role == "ro":
+            auth.users[name]["servers"] = chosen
         auth._save_users()
         log.info("%s added user %s (%s)", req.user, name, role)
         return json_response({"ok": True, "password": pw})
+
+    @app.route("POST", "/api/app/users/{name}/servers")
+    async def set_servers(req):
+        name, u = target(req)
+        if u["role"] != "ro":
+            raise HTTPError(409, "Admins can open every server")
+        u["servers"] = _server_ids(await req.json())
+        auth._save_users()
+        log.info("%s set %s's servers to %s", req.user, name, ", ".join(u["servers"]) or "none")
+        return json_response({"ok": True})
 
     @app.route("POST", "/api/app/users/{name}/role")
     async def set_role(req):
@@ -651,6 +686,8 @@ def register(app):
         if role == "ro" and u["role"] == "admin" and not _admins_with_2fa(exclude=name):
             raise HTTPError(409, "Keep at least one admin with two-step sign-in")
         u["role"] = role
+        if role == "ro":
+            u.setdefault("servers", [])   # a new Read Only user sees no server until an admin chooses some
         if role == "admin":
             u.pop("totp_skip", None)
             if not u.get("totp"):

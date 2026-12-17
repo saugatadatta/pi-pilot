@@ -110,8 +110,10 @@ or a failed service. Everything that changes a server asks for confirmation firs
 
 - Admins sign in with a password **and** an authenticator code; an account made admin without one is signed out until
   it sets one up. Read Only users may skip the code. Repeated wrong tries lock the address for a while.
-- **Read Only** users see every screen but can't change anything, open a terminal or see settings; the server
-  enforces this, not just the page.
+- **Read Only** users see only the servers an admin chooses for them (Users → ⋯ → Choose Servers…). They can't
+  change anything, open a terminal, see App Settings, server accounts and sign-ins, or backups, and never get a
+  server's address, port, sign-in user or fwknop settings: IP and MAC addresses are blanked in everything they're
+  sent, live streams included. The server enforces all of this, not just the page.
 - No server passwords are stored. Secrets in command lines (tokens, passwords) are masked before they reach the page;
   Read Only users see container environment variable names only.
 - Pi Pilot protects the SSH service and its own container from being stopped from its own pages.

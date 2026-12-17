@@ -93,12 +93,12 @@
       <div class="panel admin-only" id="s-users">
         <div class="ph"><h3>Users</h3><span class="ph-right"><span class="aside" id="usersAside"></span><button class="btn primary sm" id="addUserBtn"><svg class="ico"><use href="#i-plus"/></svg>Add User</button></span></div>
         <table class="usertable">
-          <thead><tr><th>User</th><th>Role</th><th>Two-Step Sign-In</th><th>Last Sign-In</th><th class="acts"></th></tr></thead>
+          <thead><tr><th>User</th><th>Role</th><th>Servers</th><th>Two-Step Sign-In</th><th>Last Sign-In</th><th class="acts"></th></tr></thead>
           <tbody id="userBody"></tbody>
         </table>
         <div class="roles">
           <div><span class="role admin"><svg class="ico"><use href="#i-shield"/></svg>Admin</span><p>Everything: every action on every server, the terminal, adding servers, App Settings and users.</p></div>
-          <div><span class="role ro"><svg class="ico"><use href="#i-eye"/></svg>Read Only</span><p>Sees every screen, live readings and logs. No actions, no terminal, no settings, no backup downloads.</p></div>
+          <div><span class="role ro"><svg class="ico"><use href="#i-eye"/></svg>Read Only</span><p>Sees only the servers you choose, with their addresses hidden. Live readings and logs only: no actions, terminal, settings, users, sign-ins or backups.</p></div>
         </div>
         <div class="rows">
           <div><span><b>Two-Step Sign-In</b><small>An authenticator app code (TOTP) on every sign-in. Admins can't turn it off; Read Only users may skip it.</small></span><span class="locked"><svg class="ico"><use href="#i-lock"/></svg>Required For Admins</span></div>
@@ -126,7 +126,7 @@
   <div class="amlist" id="lgrid"></div>
   <button data-add class="admin-only"><span><svg class="ico"><use href="#i-plus"/></svg>Add Server…</span></button>
   <hr>
-  <button data-goto="settings"><span><svg class="ico"><use href="#i-cog"/></svg>App Settings</span></button>
+  <button data-goto="settings" class="admin-only"><span><svg class="ico"><use href="#i-cog"/></svg>App Settings</span></button>
   <button data-theme-toggle><span><svg class="ico"><use href="#i-moon"/></svg><em>Dark Theme</em></span></button>
 </div>
 <div class="menu acctmenu" id="acctMenu" role="menu">

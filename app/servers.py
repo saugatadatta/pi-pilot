@@ -471,7 +471,20 @@ SETTING_CHOICES = {"watch_rate": (2, 5, 10, 30), "open_rate": (1, 2, 5), "health
 def register(app):
     @app.route("GET", "/api/app/servers")
     async def list_servers(req):
-        return json_response({"servers": [s.status() for s in registry.servers.values()]})
+        if req.role == "admin":
+            return json_response({"servers": [s.status() for s in registry.servers.values()]})
+        import auth as auth_mod
+        mine = auth_mod.allowed_servers(req.user)
+        keep = ("id", "name", "os", "os_id", "kind", "online", "down_since", "rate", "cpu", "temp", "mem",
+                "alerts", "alert_level", "health", "limited", "watch")
+        out = []
+        for sid in mine:
+            st = registry.servers[sid].status()
+            v = {k: st.get(k) for k in keep}
+            v["error"] = "" if st["online"] else "Can't reach this server"
+            out.append(v)
+        req.redact = tuple(registry.servers[i].cfg.get("host", "") for i in mine)
+        return json_response({"servers": out})
 
     async def _start(req, save):
         b = await req.json()

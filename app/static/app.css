@@ -961,3 +961,6 @@ dl.ledger > div { min-width: 0; }
 dl.ledger dt { flex: 0 0 auto; max-width: 50%; }
 dl.ledger dd { min-width: 0; overflow-wrap: anywhere; padding: 6px 0; }
 dl.ledger dt[data-tip] { text-decoration: none; cursor: default; }
+
+/* Read Only never opens accounts, sign-ins or backups, and can't download logs */
+body.ro .nav[data-view="users"], body.ro .nav[data-view="backup"], body.ro #logExport, body.ro #ctDl { display: none !important; }

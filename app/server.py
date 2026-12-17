@@ -58,8 +58,10 @@ async def middleware(req, needs_auth):
     if req.path.startswith("/api/") and not req.path.startswith(("/api/auth/", "/api/app/")):
         sid = req.query.get("s") or req.headers.get("x-pipilot-server") or ""
         s = servers.registry.get(sid)
-        if not s:
+        if not s or (req.role != "admin" and sid not in auth_mod.allowed_servers(req.user)):
             raise HTTPError(404, "That server isn't in Pi Pilot any more")
+        if getattr(req, "redact", None) is not None:
+            req.redact = (s.cfg.get("host", ""),)   # its address, even when that's a name, never reaches Read Only
         ctx.CURRENT.set(s)
     return None
 

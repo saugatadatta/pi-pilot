@@ -282,8 +282,8 @@ body.ro .robar { display: flex; }
 }
 @media (max-width: 700px) {
   .whoami { padding: 0 10px; }
-  .usertable th:nth-child(4), .usertable td:nth-child(4) { display: none; }
-  .usertable td:nth-child(3) .sub2 { display: none; }
+  .usertable th:nth-child(5), .usertable td:nth-child(5) { display: none; }
+  .usertable td:nth-child(4) .sub2 { display: none; }
   .roles { grid-template-columns: 1fr; }
   .roles > div + div { border-left: 0; border-top: 1px solid var(--rowline); }
   .ph-right .aside { display: none; }
@@ -300,14 +300,14 @@ body.ro .robar { display: flex; }
 .otp.sm input { flex: 1; }
 .usertable .mrole { display: none; }
 @media (max-width: 700px) {
-  .usertable th:nth-child(2), .usertable td:nth-child(2) { display: none; }
+  .usertable th:nth-child(2), .usertable td:nth-child(2), .usertable th:nth-child(3), .usertable td:nth-child(3) { display: none; }
   .usertable .dadded { display: none; }
   .usertable .mrole { display: block; }
-  .usertable td:nth-child(3) .st { white-space: nowrap; }
+  .usertable td:nth-child(4) .st { white-space: nowrap; }
   .usertable td, .usertable th { padding-left: 12px; padding-right: 12px; }
   .usertable td:first-child, .usertable th:first-child { padding-left: 16px; }
 }
-@media (max-width: 1100px) { .usertable th:nth-child(4), .usertable td:nth-child(4) { display: none; } }
+@media (max-width: 1100px) { .usertable th:nth-child(5), .usertable td:nth-child(5) { display: none; } }
 
 /* account: the avatar alone in the band, its menu drops from the right */
 .whoami { width: 56px; padding: 0; justify-content: center; }
@@ -505,3 +505,15 @@ body.ro #s-watch .select, body.ro #s-watch .switch { pointer-events: none; opaci
 .mwho .okline.offline, .mwho .okline.offline .ico { color: var(--muted); }
 .rcgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .rcgrid code { font-family: var(--mono); font-size: 13px; padding: 7px 8px; background: var(--sunken); text-align: center; user-select: all; }
+
+/* Read Only: the settings tab is only their own account and the theme */
+body.ro #setnav button:not([data-sec="s-account"]):not([data-sec="s-look"]),
+body.ro #s-servers, body.ro #s-key, body.ro #s-watch, body.ro #s-users, body.ro #s-about { display: none !important; }
+/* server picker for Read Only users */
+.srvpick > span { display: flex; justify-content: space-between; align-items: baseline; }
+.srvpick .linkbtn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
+.srvpick .pickrows { border: 1px solid var(--border); max-height: 220px; overflow-y: auto; }
+.pickrow { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--rowline); }
+.pickrow:last-child { border-bottom: 0; }
+.pickrow b { display: block; font-weight: 600; }
+.pickrow small { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

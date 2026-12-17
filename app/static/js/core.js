@@ -259,7 +259,7 @@ function setBadge(id, val, kind, tipText) {
 const VIEWS = {};
 let current = null;
 function go(id, opts = {}) {
-  if (!VIEWS[id] || (needsMissing($(`.nav[data-view="${id}"]`)))) id = "processes";
+  if (!VIEWS[id] || (needsMissing($(`.nav[data-view="${id}"]`))) || (document.body.classList.contains("ro") && ["users", "backup"].includes(id))) id = "processes";
   if (current && current !== id) VIEWS[current]?.leave?.();
   const first = current !== id;
   current = id;
