@@ -99,9 +99,13 @@ def nice(err):
 def label(img, ref=""):
     """A version people recognise: the image's version label, else a *_VERSION setting (NGINX_VERSION=1.27.3), else its short id."""
     cfg = (img or {}).get("Config") or {}
-    v = (cfg.get("Labels") or {}).get("org.opencontainers.image.version")
-    if v and len(v) < 40:
+    labels = cfg.get("Labels") or {}
+    v = labels.get("org.opencontainers.image.version")
+    if v and len(v) < 40 and v.lower() not in ("latest", "main", "master", "edge", "stable", "nightly"):
         return v
+    rev = labels.get("org.opencontainers.image.revision") or ""
+    if v and len(rev) >= 7:
+        return f"{v} · {rev[:7]}"            # a moving tag: the commit it was built from tells versions apart
     name = repo_of(ref).rsplit("/", 1)[-1].upper().replace("-", "_")
     envs = [e.split("=", 1) for e in cfg.get("Env") or [] if "=" in e]
     vers = [(k, x) for k, x in envs if k.endswith("_VERSION") and x and len(x) < 30 and x[0].isdigit()]
