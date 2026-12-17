@@ -1147,3 +1147,6 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
 .au-spin { width: 12px; height: 12px; flex: 0 0 auto; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50% !important; animation: auspin .8s linear infinite; }
 @keyframes auspin { to { transform: rotate(360deg); } }
 .au-status span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* result badges stay one word on one line */
+.au-res { white-space: nowrap; }

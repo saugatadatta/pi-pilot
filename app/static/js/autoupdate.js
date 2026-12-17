@@ -15,7 +15,7 @@ const AU_DAYS = [["mon", "Monday"], ["tue", "Tuesday"], ["wed", "Wednesday"], ["
 const AU_TIMES = Array.from({ length: 48 }, (_, i) => `${String(i >> 1).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
 
 const AU_RES = {
-  updated: ["ok", "Updated", "check"], downloaded: ["info", "Downloaded", "download"], rolledback: ["warn", "Rolled Back", "restart"],
+  updated: ["ok", "Updated", "check"], downloaded: ["info", "Downloaded", "download"], rolledback: ["warn", "Reverted", "restart"],
   failed: ["bad", "Failed", "alert"], current: ["muted", "Up To Date", "check"], waiting: ["info", "Waiting", "download"],
 };
 const auRes = r => AU_RES[r] || AU_RES.current;

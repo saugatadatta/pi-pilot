@@ -157,7 +157,7 @@ async def send(subject, html_body, text_body, s=None):
 
 
 # ---------------- the update report ----------------
-RES = {"updated": ("Updated", "ok"), "rolledback": ("Rolled Back", "warn"), "failed": ("Failed", "bad"),
+RES = {"updated": ("Updated", "ok"), "rolledback": ("Reverted", "warn"), "failed": ("Failed", "bad"),
        "downloaded": ("Waiting", "info"), "waiting": ("Waiting", "info")}
 
 
@@ -173,7 +173,7 @@ def _took(sec):
 
 def headline(server, entries):
     n = {k: sum(1 for e in entries if e["res"] == k or (k == "downloaded" and e["res"] == "waiting")) for k in ("updated", "rolledback", "failed", "downloaded")}
-    bits = [f"{n['updated']} updated" if n["updated"] else "", f"{n['rolledback']} rolled back" if n["rolledback"] else "",
+    bits = [f"{n['updated']} updated" if n["updated"] else "", f"{n['rolledback']} reverted" if n["rolledback"] else "",
             f"{n['failed']} failed" if n["failed"] else "", f"{n['downloaded']} waiting" if n["downloaded"] else ""]
     return f"{server}: " + (", ".join(b for b in bits if b) or "all up to date"), n
 
@@ -194,13 +194,13 @@ def render(server, entries, started, took, link=""):
     esc = html.escape
 
     def pill(t, c):
-        return f'<span style="display:inline-block;padding:3px 9px;font:600 12px/1.4 Segoe UI,Arial,sans-serif;color:{c};background:{c}1a">{esc(t)}</span>'
+        return f'<span style="display:inline-block;white-space:nowrap;padding:3px 9px;font:600 12px/1.4 Segoe UI,Arial,sans-serif;color:{c};background:{c}1a">{esc(t)}</span>'
 
     def stat(num, t, c):
         return (f'<td style="padding:14px 16px;background:#ffffff;border:1px solid {C["line"]}" width="33%"><div style="font:700 26px/1 Segoe UI,Arial,sans-serif;color:{c}">{num}</div>'
                 f'<div style="font:13px/1.4 Segoe UI,Arial,sans-serif;color:{C["muted"]};margin-top:6px">{t}</div></td>')
     problems = n["rolledback"] + n["failed"]
-    stats = stat(n["updated"], "Updated", C["ok"]) + stat(problems, "Rolled back or failed" if n["failed"] else "Rolled back", C["warn"] if not n["failed"] else C["bad"]) + \
+    stats = stat(n["updated"], "Updated", C["ok"]) + stat(problems, "Reverted or failed" if n["failed"] else "Reverted", C["warn"] if not n["failed"] else C["bad"]) + \
         stat(n["downloaded"], "Waiting for you", C["info"])
     rows = []
     order = {"failed": 0, "rolledback": 1, "updated": 2, "downloaded": 3, "waiting": 3}
