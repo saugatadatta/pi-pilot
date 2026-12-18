@@ -461,12 +461,15 @@ def _dollars(text, found):
     L, out, seen = text.split("\n"), [], set()
     for i in found:
         if i["code"] == "env" and not any(("${" + i["var"]) in ln for ln in L):
-            k = next((n for n, ln in enumerate(L) if ("$" + i["var"]) in ln), None)
-            if k is not None and (HASHY.search(L[k]) or L[k].count("$") > 1):
-                if k not in seen:
-                    seen.add(k)
-                    m = re.match(r"^\s*-?\s*[\"']?([\w.-]+)[\"']?\s*[:=]", L[k])
-                    out.append({"code": "dollar", "kind": "bad", "line": k + 1, "var": i["var"], "key": m.group(1) if m else ""})
+            # every line where it appears unescaped: the same value is often repeated in several services
+            rx = re.compile(r"(?<!\$)\$" + re.escape(i["var"]) + r"(?!\w)")
+            ks = [n for n, ln in enumerate(L) if rx.search(ln) and not ln.lstrip().startswith("#")]
+            if ks and all(HASHY.search(L[k]) or L[k].count("$") > 1 for k in ks):
+                for k in ks:
+                    if k not in seen:
+                        seen.add(k)
+                        m = re.match(r"^\s*-?\s*[\"']?([\w.-]+)[\"']?\s*[:=]", L[k])
+                        out.append({"code": "dollar", "kind": "bad", "line": k + 1, "var": i["var"], "key": m.group(1) if m else ""})
                 continue
         out.append(i)
     return out
