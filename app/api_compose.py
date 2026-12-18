@@ -121,8 +121,28 @@ async def _stack(name):
     return p, cts, nets, vols, self_in
 
 
-def _stack_view(name, p, cts, nets, vols, self_in):
-    return {"name": name, "by": p["by"], "dir": p["dir"], "containers": cts, "networks": nets, "volumes": vols,
+async def _net_users(nets, mine):
+    """{network: [containers of OTHER deployments attached to it]}: Docker can't remove a network that is still in use."""
+    if not nets:
+        return {}
+    r = await host.run("docker network inspect -f '{{.Name}}|{{range .Containers}}{{.Name}} {{end}}' " + " ".join(q(n) for n in nets), timeout=30)
+    out = {}
+    for ln in r.out.splitlines():
+        n, _, users = ln.partition("|")
+        others = [u for u in users.split() if u not in mine]
+        if others:
+            out[n.strip()] = others
+    return out
+
+
+def _busy(name):
+    j = next((j for j in jobs.jobs.values() if j.kind == "compose" and j.state == "running" and (j.meta or {}).get("name") == name), None)
+    if j:
+        raise HTTPError(409, f"{j.title} is still running. Wait for it to finish, then try again.")
+
+
+def _stack_view(name, p, cts, nets, vols, self_in, shared=None):
+    return {"name": name, "by": p["by"], "dir": p["dir"], "containers": cts, "networks": nets, "volumes": vols, "shared_nets": shared or {},
             "self": self_in, "deletable": p["by"] == "pp" and not self_in,
             "running": sum(1 for c in cts if c["state"] in ("running", "paused", "restarting"))}
 
@@ -513,7 +533,8 @@ def register(app):
     @app.route("GET", "/api/compose/stack")
     async def stack_info(req):
         name = (req.query.get("project") or "").strip()
-        return json_response(_stack_view(name, *(await _stack(name))))
+        st = await _stack(name)
+        return json_response(_stack_view(name, *st, shared=await _net_users(st[2], {c["name"] for c in st[1]})))
 
     @app.route("POST", "/api/compose/stack/action")
     async def stack_action(req):
@@ -521,6 +542,7 @@ def register(app):
         name, act = str(b.get("project", "")).strip(), b.get("action")
         if act not in ("stop", "start", "restart"):
             raise HTTPError(400, "Unknown action")
+        _busy(name)
         p, cts, nets, vols, self_in = await _stack(name)
         if self_in and act in ("stop", "restart"):
             raise HTTPError(403, "This deployment includes Pi Pilot itself. Stopping it would switch Pi Pilot off.")
@@ -539,6 +561,7 @@ def register(app):
         name, with_vols = str(b.get("project", "")).strip(), bool(b.get("volumes"))
         if not NAME_RX.match(name):
             raise HTTPError(400, "Unknown deployment")
+        _busy(name)
         p, cts, nets, vols, self_in = await _stack(name)
         if self_in:
             raise HTTPError(403, "This deployment includes Pi Pilot itself, so Pi Pilot can't delete it.")
@@ -553,10 +576,13 @@ def register(app):
         if not r.ok:
             raise HTTPError(400, (out[-1] if out else "Docker Compose couldn't remove it")[:400])
         left = (await host.run(f"docker ps -aq --filter {q('label=com.docker.compose.project=' + name)}", timeout=20)).out.split()
-        removed_dir = False
+        still = (await host.run(f"docker network ls --format '{{{{.Name}}}}' --filter {q('label=com.docker.compose.project=' + name)}", timeout=20)).out.split()
+        kept_nets = await _net_users(still, set())
+        removed_dir, kept_dir = False, ""
         std = f"{home}/pi-pilot/stacks/{name}" if home else ""
         if std and posixpath.normpath(p["dir"]) == std and not left:
-            removed_dir = (await host.run(f"rm -rf -- {q(std)}", timeout=30)).ok
+            removed_dir = await _tidy_dir(std, posixpath.basename(files[0]))
+            kept_dir = "" if removed_dir else std
         try:
             store.drop(_hkey(name))
         except Exception:  # noqa: BLE001
@@ -564,7 +590,7 @@ def register(app):
         log.info("%s deleted deployment %s on %s (volumes %s)", req.user, name, current().name, "deleted" if with_vols else "kept")
         return json_response({"ok": True, "log": out[-40:], "containers": len(cts), "networks": nets,
                               "volumes": vols if with_vols else [], "kept_volumes": [] if with_vols else vols,
-                              "removed_dir": removed_dir, "dir": p["dir"]})
+                              "removed_dir": removed_dir, "kept_dir": kept_dir, "dir": p["dir"], "kept_networks": kept_nets})
 
     @app.route("GET", "/api/compose/history")
     async def history(req):
@@ -630,8 +656,11 @@ def register(app):
     async def deploy(req):
         b = await req.json()
         name, yml, env, mode = _clean(b)
-        if not NAME_RX.match(name):
+        if not name:
             raise HTTPError(400, "Give the deployment a name first")
+        if not NAME_RX.match(name):
+            raise HTTPError(400, "This name can't be used: use lowercase letters, numbers, - and _, starting with a letter or number")
+        _busy(name)
         p = await target(name, mode)
         opts = {"pull": b.get("pull", True) is not False, "wait": b.get("wait", True) is not False, "orphans": bool(b.get("orphans"))}
         job = jobs.start("compose", f"{'Redeploy' if p else 'Deploy'} {name}", lambda j: deploy_saved(j, name, yml, env, p, opts),
@@ -679,6 +708,26 @@ async def stream_cmd(job, cmd, on_line=None, timeout=900):
         ticker.cancel()
         proc.close()
     return code, tail
+
+
+async def _tidy_dir(d, fname="docker-compose.yml"):
+    """Remove Pi Pilot's own files from a stack folder (compose file, .env, labels file, .pp-backup) and any empty
+    folders, then the folder itself if nothing is left. Anything else in it (like ./data a container wrote to) stays,
+    and so does the folder. Returns True when the folder is gone."""
+    r = await host.run(f"d={q(d)}; cd \"$d\" 2>/dev/null || {{ echo GONE; exit 0; }}; "
+                       f"rm -f -- {q(fname)} .env {q(OVERRIDE)}; rm -rf -- .pp-backup; "
+                       "find . -mindepth 1 -depth -type d -empty -delete 2>/dev/null; cd /; rmdir -- \"$d\" 2>/dev/null; "
+                       "[ -d \"$d\" ] && echo KEPT || echo GONE", timeout=30)
+    return "GONE" in r.out
+
+
+def _last_said(said):
+    """The container's last real log line, without Compose's "name-1  | " prefix."""
+    for ln in reversed(said):
+        t = ln.split("|", 1)[-1].strip() if "|" in ln[:40] else ln.strip()
+        if t:
+            return t[:220]
+    return ""
 
 
 def _plain_fail(tail):
@@ -801,12 +850,28 @@ async def do_deploy(job, name, yml, env, p, opts):
         job.log("The previous version is running again")
         return " The previous version was put back and started again. Your changes are still in the editor."
 
+    vol_filter = q("label=com.docker.compose.project=" + name)
+    vols_before = set() if p else set((await host.run(f"docker volume ls -q --filter {vol_filter}", timeout=20)).out.split())
+
+    async def scrap_new():
+        """A NEW deployment that failed: take away everything this deploy made, so nothing is left behind.
+        Volumes that already existed (kept from an earlier deployment of the same name) are never touched."""
+        await stream_cmd(job, base + " down", timeout=120)
+        made = [v for v in (await host.run(f"docker volume ls -q --filter {vol_filter}", timeout=20)).out.split() if v not in vols_before]
+        if made:
+            await host.run("docker volume rm " + " ".join(q(v) for v in made), timeout=60)
+            job.log(f"Removed volume{'s' if len(made) > 1 else ''} {', '.join(made)} this deploy had just created")
+        if await _tidy_dir(d, fname):
+            job.log(f"Removed {d}")
+            return " Nothing this deploy made is left on the server; your file is still in the editor."
+        job.log(f"Kept {d}: it holds files the containers wrote")
+        return f" The containers and networks were removed again. {d} is kept because it holds files the containers wrote."
+
     code, tail = await stream_cmd(job, base + " up -d" + (" --remove-orphans" if opts["orphans"] else ""), on_up)
     if code != 0:
         msg = _plain_fail(tail)
         if not p:
-            await stream_cmd(job, base + " down", timeout=120)
-            msg += " Nothing is left running: the containers that started were removed again. The file is kept."
+            msg += await scrap_new()
         else:
             msg += await put_back()
         raise RuntimeError(msg)
@@ -870,10 +935,12 @@ async def do_deploy(job, name, yml, env, p, opts):
                 why = f"keeps crashing and restarting ({n[0] - base_rc.get(x.get('Name'), 0) or 1} restart{'s' if n[0] - base_rc.get(x.get('Name'), 0) > 1 else ''} so far{f', exit code {code}' if code else ''})"
             else:
                 why = f"stopped ({x.get('Status', 'exited')})"
-            msg = f"{x.get('Service') or x.get('Name')} {why}. " + ("Its last log lines are above." if said else "It printed nothing to its log before stopping.")
+            last = _last_said(said)
+            msg = f"{x.get('Service') or x.get('Name')} {why}. " + (f"Its last log line: \u201c{last}\u201d." if last else "It printed nothing to its log before stopping.")
+            if re.search(r"permission denied|read-only file system|operation not permitted", last, re.I):
+                msg += " It can't write where it needs to: check the folder's owner, the volume, or a :ro on the mount."
             if not p:
-                await stream_cmd(job, base + " down", timeout=120)
-                msg += " Nothing is left running: the containers that started were removed again. The file is kept."
+                msg += await scrap_new()
             else:
                 msg += await put_back()
             raise RuntimeError(msg)
@@ -896,8 +963,7 @@ async def do_deploy(job, name, yml, env, p, opts):
         if time.time() > deadline:
             msg = "Still starting after 2½ minutes: " + ", ".join(x.get("Service", "") for x in waiting) + "."
             if not p:
-                await stream_cmd(job, base + " down", timeout=120)
-                msg += " Nothing is left running: the containers that started were removed again. The file is kept."
+                msg += await scrap_new()
             else:
                 msg += await put_back()
             raise RuntimeError(msg)

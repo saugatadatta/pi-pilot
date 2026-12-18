@@ -583,7 +583,8 @@ def act_check(a):
                 issues.append({"code": "img_missing", "kind": "bad", "svc": sn, "image": ref})
             elif why and why != "Pinned to a digest":
                 issues.append({"code": "img_unknown", "kind": "warn", "svc": sn, "image": ref.strip(), "why": why,
-                               "local": "/" not in ref and "." not in ref.split(":")[0]})
+                               # a short name Docker Hub refuses (401) is most likely a local build; a timeout or rate limit is just "couldn't check"
+                               "local": "/" not in ref and "." not in ref.split(":")[0] and why == "Needs a login"})
         summary = {"services": len(services), "volumes": sum(1 for v in (cfg.get("volumes") or {}).values() if not v.get("external")),
                    "networks": sum(1 for k, n in (cfg.get("networks") or {}).items() if not n.get("external") and k != "default")
                    + (1 if any(not s.get("network_mode") and (not s.get("networks") or "default" in (s.get("networks") or {})) for s in services.values()) else 0),

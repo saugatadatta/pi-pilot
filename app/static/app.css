@@ -1440,3 +1440,6 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
   .dep-hist { grid-template-columns: 1fr; grid-template-rows: 150px minmax(0, 1fr); height: 68vh; }
   .dep-runs { border-right: 0; border-bottom: 1px solid var(--border); }
 }
+.dep-note { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0 0; padding: 8px 10px; font-size: 12.5px; line-height: 1.45;
+  background: color-mix(in srgb, var(--warn) 10%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
+.dep-note .ico { width: 14px; height: 14px; flex: none; margin-top: 2px; color: var(--warn); }

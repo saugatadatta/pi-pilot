@@ -714,12 +714,13 @@ async function depAction(a, name) {
   if (a === "delete") return dlg({ title: `Delete ${name}?`, ok: "Delete Deployment", cls: "btn solid-danger",
     html: `<p>Stops and removes everything this deployment created. Pi Pilot's saved compose file for it goes too. Folders on the server (like <span class="mono">/data/${esc(name)}</span>) are never touched.</p>`
       + depList("Containers", names) + depList("Networks", d.networks)
+      + Object.entries(d.shared_nets || {}).map(([n, u]) => `<p class="dep-note">${ico("alert")}<span><b class="mono">${esc(n)}</b> stays: ${esc(u.join(", "))} from another deployment still ${u.length === 1 ? "uses" : "use"} it. Docker removes a network only when nothing uses it.</span></p>`).join("")
       + (d.volumes.length ? depList("Volumes", d.volumes) + `<label class="ack dep-vol"><input type="checkbox" class="ck" id="depVols"> Also delete these volumes. The data in them is lost.</label>` : "")
       + `<label class="ack"><input type="checkbox" class="ck" data-ack> I understand ${esc(name)} is deleted.</label>`,
     run: async body => {
       const vols = !!body.querySelector("#depVols")?.checked;
       const r = await api("/api/compose/stack/delete", { project: name, volumes: vols });
-      toast(`${name} deleted${r.kept_volumes.length ? ` · ${r.kept_volumes.length} volume${r.kept_volumes.length === 1 ? "" : "s"} kept` : ""}`, "ok");
+      toast(`${name} deleted${r.kept_volumes.length ? ` · ${r.kept_volumes.length} volume${r.kept_volumes.length === 1 ? "" : "s"} kept` : ""}${r.kept_dir ? ` · ${r.kept_dir} kept: it holds data` : ""}${Object.keys(r.kept_networks || {}).length ? ` · network ${Object.keys(r.kept_networks).join(", ")} kept: still in use` : ""}`, "ok");
       CT.sel.clear(); loadCts();
     } });
 }
