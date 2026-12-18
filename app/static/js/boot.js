@@ -29,7 +29,7 @@ async function refreshBadges() {
   const want = (location.hash || "").slice(1) || UI.view;
   go(VIEWS[want] ? want : "processes");
   restoreTabs();
-  liveStart();
+  if (FRAMED && window.frameElement && !window.frameElement.classList.contains("on")) window.ppShown(false); else liveStart();
   loadNotes();
   restoreTerms();
   setTimeout(refreshBadges, 1500);

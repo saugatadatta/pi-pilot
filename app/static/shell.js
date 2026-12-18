@@ -253,6 +253,7 @@ function openTab(id) {
   ACTIVE = id;
   try { sessionStorage.setItem("pp-active", id); } catch { /* private */ }
   $$("#stage > [data-pane]").forEach(p => p.classList.toggle("on", p.dataset.pane === id));
+  for (const [k, f] of Object.entries(FRAMES)) { try { f.contentWindow.ppShown?.(k === id); } catch { /* still loading: it checks for itself */ } }
   if (id === "settings") loadSettings();
   renderTabs(); saveTabs(); closeAll();
   document.title = id === "settings" ? (ME.role === "admin" ? "App Settings" : "My Account") + " · Pi Pilot" : id === "welcome" ? "Pi Pilot" : `${byId(id).name} · Pi Pilot`;
@@ -699,6 +700,7 @@ async function runAdd(save) {
   catch (e) { setBusy(false); $("#testState").textContent = "Didn't work"; if (e.message !== "Cancelled: no code entered") { $("#addErr").textContent = e.message; $("#addErr").hidden = false; } return; }
   await new Promise(res => {
     const es = ADD.es = new EventSource(`/api/app/jobs/${encodeURIComponent(job)}`);
+    addEventListener("pagehide", () => es.close(), { once: true });
     const upd = p => { if (p && p.steps) drawSteps(b, p.steps); if (p && p.fp) ADD.fp = p.fp; };
     es.addEventListener("info", m => upd(JSON.parse(m.data).progress));
     es.addEventListener("progress", m => upd(JSON.parse(m.data)));

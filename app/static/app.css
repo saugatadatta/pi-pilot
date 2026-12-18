@@ -1424,18 +1424,18 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
 .dialog ul.dep-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); max-height: 132px; overflow: auto; }
 .dialog ul.dep-list li { padding: 5px 10px; font-size: 12.5px; border-top: 1px solid var(--border); }
 .dialog ul.dep-list li:first-child { border-top: 0; }
-.dep-hist { display: grid; grid-template-columns: 260px minmax(0, 1fr); border: 1px solid var(--border); height: min(62vh, 520px); }
-.dep-runs { overflow: auto; border-right: 1px solid var(--border); }
+.dep-hist { display: grid; grid-template-columns: 260px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); border: 1px solid var(--border); height: min(62vh, 520px); overflow: hidden; }
+.dep-runs { overflow: auto; min-height: 0; border-right: 1px solid var(--border); }
 .dep-run { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; width: 100%; text-align: left; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); cursor: pointer; font: inherit; }
 .dep-run b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dep-run .st { font-size: 12px; font-weight: 600; }
 .dep-run small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
 .dep-run:hover { background: var(--hover); }
 .dep-run.on { background: var(--sel); }
-.dep-logbox { display: flex; flex-direction: column; min-width: 0; }
+.dep-logbox { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .dep-loghead { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; color: var(--text-2); }
 .dep-loghead span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dep-log { flex: 1; margin: 0; padding: 10px 12px; overflow: auto; font: 12px/1.55 var(--mono); white-space: pre; background: var(--raised); color: var(--text); }
+.dep-log { flex: 1; margin: 0; padding: 10px 12px; overflow: auto; font: 12px/1.55 var(--mono); white-space: pre; background: var(--raised); color: var(--text); min-height: 0; }
 @media (max-width: 760px) {
   .dep-hist { grid-template-columns: 1fr; grid-template-rows: 150px minmax(0, 1fr); height: 68vh; }
   .dep-runs { border-right: 0; border-bottom: 1px solid var(--border); }

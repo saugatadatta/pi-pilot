@@ -129,8 +129,16 @@ async function act(path, body, okMsg) {
   try { const d = await api(path, body ?? {}); if (okMsg) toast(okMsg, "ok"); return d; }
   catch (e) { toast(e.message, "bad"); return null; }
 }
+// Over plain http a browser opens at most 6 connections to one address, shared by every tab and frame of it, and each
+// open stream holds one. So: every stream is tracked and closed the moment the page goes away (a refresh then gets a
+// connection straight away), and a server tab that isn't in front closes its live streams until it is shown again.
+const STREAMS = new Set();
+addEventListener("pagehide", () => { STREAMS.forEach(es => es.close()); STREAMS.clear(); });
 function stream(path, handlers) {
   const es = new EventSource(sUrl(path));
+  STREAMS.add(es);
+  const close = es.close.bind(es);
+  es.close = () => { STREAMS.delete(es); close(); };
   for (const [ev, fn] of Object.entries(handlers)) {
     if (ev === "error" || ev === "open") continue;
     es.addEventListener(ev, m => { let d; try { d = JSON.parse(m.data); } catch { d = m.data; } fn(d); });
@@ -287,6 +295,15 @@ function go(id, opts = {}) {
   if (first || opts.reload) VIEWS[id]?.enter?.();
 }
 function needsMissing(el) { const n = el?.dataset.needs; return n && !HAS[n]; }
+// Called by the band above when this server's tab is put in front (true) or behind another one (false).
+// Behind: the live readings and the screen's own streams and timers stop; in front again: they start where they were.
+let PP_SHOWN = true;
+window.ppShown = on => {
+  if (on === PP_SHOWN) return;
+  PP_SHOWN = on;
+  if (!on) { LIVE.es?.close(); LIVE.es = null; if (current) VIEWS[current]?.leave?.(); return; }
+  liveStart(); if (current) VIEWS[current]?.enter?.();
+};
 $("#navs").addEventListener("click", e => { const b = e.target.closest(".nav[data-view]"); if (b) go(b.dataset.view); });
 $("#hamb").onclick = () => document.body.classList.toggle("navopen");
 $("#railScrim").onclick = () => document.body.classList.remove("navopen");

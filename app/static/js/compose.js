@@ -391,4 +391,4 @@ $("#cpJobs")?.addEventListener("click", e => {
   menu.dataset.for = "cpJobs";
 });
 cpJobsRefresh();
-setInterval(() => { if (!document.hidden) cpJobsRefresh(); }, 5000);
+setInterval(() => { if (!document.hidden && PP_SHOWN) cpJobsRefresh(); }, 5000);
