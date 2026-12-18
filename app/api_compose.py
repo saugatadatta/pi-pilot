@@ -447,9 +447,16 @@ def _runs_as(i):
     return f" {i['runs_svc']} runs as user {i['runs_as']}, so Pi Pilot creates the folder owned by that user, and {i['runs_svc']} can write to it."
 
 
-PASSED = [("docker", "Docker Compose file check"), ("port", "Ports free on the server"), ("cname", "Container names free"),
-          ("net", "Networks: drivers, bridge names and subnets free"), ("ip", "Fixed addresses valid and free"),
-          ("vol", "Volumes: no clash"), ("dir", "Folders and files exist, and are writable"), ("env", "Variables set"), ("img", "Image tags on the registry")]
+# (group, short name shown in the list, what the check covers, shown on hover)
+PASSED = [("docker", "Compose File Valid", "Docker Compose read the file and found no errors"),
+          ("port", "Ports Free", "Every published port is free on the server"),
+          ("cname", "Names Free", "No other container already uses these container names"),
+          ("net", "Networks OK", "Network drivers, bridge names and subnets are valid and free"),
+          ("ip", "Fixed IPs Free", "Fixed addresses are valid, inside their subnet and not taken"),
+          ("vol", "Volumes OK", "Named volumes exist or can be made, and no other deployment owns them"),
+          ("dir", "Folders Writable", "Bind folders and files exist, or can be made, and the containers can write to them"),
+          ("env", "Variables Set", "Every variable the file uses has a value"),
+          ("img", "Images Found", "Every image and tag exists on its registry")]
 GROUP = {"port": "port", "port_dup": "port", "cname": "cname", "net_missing": "net", "net_shared": "net", "vol_missing": "vol", "vol_shared": "vol", "vol_perm": "vol", "bind_perm": "dir",
          **{k: "net" for k in ("net_driver", "net_swarm", "net_ifname_bad", "net_ifname_used", "net_subnet_bad", "net_subnet_host", "net_gateway",
                                "net_range", "net_overlap", "net_route", "net_twin", "net_changed")},
@@ -542,7 +549,7 @@ async def run_check(name, yml, env, mode):
     groups = {GROUP.get(i["code"]) for i in found}
     if not r.get("docker_ok"):
         groups.add("docker")
-    passed = [{"t": t, "wait": not r.get("docker_ok") and k != "docker"} for k, t in PASSED if k not in groups]
+    passed = [{"t": t, "tip": tip, "wait": not r.get("docker_ok") and k != "docker"} for k, t, tip in PASSED if k not in groups]
     issues.sort(key=lambda i: (i["kind"] != "bad", i.get("line") or 0))
     return {"issues": issues, "docker": bool(r.get("docker_ok")), "passed": passed, "summary": r.get("summary"),
             "ok": not any(i["kind"] == "bad" for i in issues)}

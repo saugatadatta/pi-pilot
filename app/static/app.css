@@ -1298,12 +1298,14 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
 .cp-fix svg { width: 14px; height: 14px; margin-right: 6px; color: var(--accent); }
 .cp-passed { min-width: 420px; padding: 12px 18px 14px; border-top: 1px solid var(--rowline); background: var(--sunken); }
 .cp-passed h5 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font: 650 13px var(--display); color: var(--text-2); }
-.cp-passed h5 span { font: 600 11.5px var(--num); color: var(--muted); padding: 1px 6px; background: var(--border); }
-.cp-passed ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 7px 14px; }
-.cp-passed li { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-2); }
-.cp-passed li svg { width: 14px; height: 14px; color: var(--ok); flex: none; }
+.cp-passed h5 span { font: 600 11.5px var(--num); color: var(--ok); padding: 1px 7px; background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.cp-passed ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.cp-passed li { display: flex; align-items: center; gap: 9px; min-width: 0; height: 32px; padding: 0 10px 0 6px; background: var(--panel); border: 1px solid var(--rowline); font-size: 12.5px; font-weight: 500; color: var(--text); cursor: default; }
+.cp-passed li i { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50% !important; background: var(--ok); color: #fff; }
+.cp-passed li i svg { width: 11px; height: 11px; stroke-width: 3.2; }
+.cp-passed li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cp-passed li.skip { color: var(--muted); }
-.cp-passed li.skip svg { color: var(--muted); }
+.cp-passed li.skip i { background: var(--border-2); color: var(--muted); }
 
 /* deploy progress */
 .cp-run { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 24px; }

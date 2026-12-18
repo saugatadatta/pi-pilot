@@ -197,7 +197,7 @@ $("#cpCancel").onclick = closeCompose;
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#cpScrim").classList.contains("on") && !$("#menu").classList.contains("on") && !document.querySelector("#codeScrim.on")) closeCompose(); });
 
 // ---------- check ----------
-const passList = list => `<h5>${list.some(p => p.wait) ? "Waiting For The File" : "Passed"}<span>${list.length}</span></h5><ul>${list.map(p => `<li class="${p.wait ? "skip" : ""}">${ico(p.wait ? "clock" : "check")}${esc(p.t)}</li>`).join("")}</ul>`;
+const passList = list => `<h5>${list.some(p => p.wait) ? "Waiting For The File" : "Passed"}<span>${list.length}</span></h5><ul>${list.map(p => `<li class="${p.wait ? "skip" : ""}" data-tip="${esc(p.wait ? "Runs once Docker Compose accepts the file" : (p.tip || p.t))}"><i>${ico(p.wait ? "clock" : "check")}</i><span>${esc(p.t)}</span></li>`).join("")}</ul>`;
 function cpRenderSide(r) {
   const bad = CP.issues.filter(i => i.kind === "bad").length, warn = CP.issues.length - bad;
   if (!$("#cpHideSide")) $(".cp-sidehead").insertAdjacentHTML("beforeend", `<button class="btn sm" id="cpHideSide">Hide</button>`);
