@@ -15,7 +15,7 @@ import mailer
 from api_docker import NAME_RX
 from api_extra import notify
 from ctx import current
-from host import host, q
+from host import host, q, with_arg
 from jobs import jobs, store
 from web import HTTPError, json_response
 
@@ -27,7 +27,7 @@ DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DEF = {"mode": "off", "every": "daily", "at": "03:00", "day": "sun", "rollback": True, "health": True, "prune": True,
        "mail": {"done": True, "fail": True, "wait": False}}
 HIST_MAX, HIST_DAYS = 300, 90
-TIME_RX = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+TIME_RX = re.compile(r"^([01]\d|2[0-3]):[0-5]\d\Z")
 
 
 # ---------------- which container Pi Pilot itself runs in ----------------
@@ -183,7 +183,7 @@ async def _run(job, items, why, cfg):
     started = time.time()
     job.log(f"Checking {len(items)} container{'s' if len(items) != 1 else ''}: {', '.join(i['name'] for i in items)}")
     payload = {"items": _with_prev(items), "self": SELF_ID}
-    proc = await host.process("python3 -I - " + q(json.dumps(payload)), stdin_text=_script())
+    proc = await host.process("python3 -I -", stdin_text=with_arg(_script(), json.dumps(payload)))
     steps, entries, quiet, self_wait = {}, [], [], None
     done = 0
     try:
@@ -225,9 +225,23 @@ async def _run(job, items, why, cfg):
             "downloaded": [e["ct"] for e in entries if e["res"] == "downloaded"], "checked": len(items)}
 
 
+def compose_busy():
+    """A Compose deploy, redeploy, stop, start or delete is running on this server (or about to)."""
+    import api_compose   # here, not at the top: api_compose imports this module
+    sid = current().id
+    return bool(jobs.running("compose")) or any(k[0] == sid for k in api_compose._CLAIMED)
+
+
 def start_run(items, why, cfg):
     if not items:
         raise HTTPError(400, "Nothing to check: Auto-Update is off for every container")
+    if compose_busy():
+        if why != "schedule":
+            raise HTTPError(409, "A Compose deploy or change is running on this server. Wait for it to finish, then run Auto-Update.")
+        # the schedule waits for it (up to an hour) instead of recreating containers in the middle of it
+        store.put("au_wait", {"names": [i["name"] for i in items], "until": time.time() + 3600})
+        log.info("scheduled update on %s waits: a Compose change is running", current().name)
+        return None
     running = jobs.running("autoupdate")
     if running:
         return running[0]
@@ -286,6 +300,14 @@ async def tick():
     cfg = load()
     if not cfg["on"]:
         return
+    w = store.get("au_wait")
+    if w:
+        if time.time() > w.get("until", 0):
+            store.drop("au_wait")
+        elif not compose_busy():
+            store.drop("au_wait")
+            start_run([_item(n, effective(cfg, n)) for n in w.get("names", []) if NAME_RX.match(n)], "schedule", cfg)
+            return
     now = dt.datetime.now()
     stamp = now.strftime("%Y%m%d%H%M")
     if store.get("au_tick") == stamp:

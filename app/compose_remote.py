@@ -3,6 +3,7 @@
 # Sent over SSH to `python3 -I - '<json>'` with imgcheck.py prepended (for the registry check).
 # Reads one JSON request from argv[1], prints one JSON answer. Never runs anything from the
 # request through a shell: every command is an argument list.
+import urllib.parse as _up
 import io as _io
 import json as _json
 import os as _os
@@ -67,7 +68,7 @@ def _portainer():
 
 def _from_container(ct, path):
     """Read one file out of a container through the Docker API (works for images with no shell)."""
-    url = "http://localhost/containers/%s/archive?path=%s" % (ct, path)
+    url = "http://localhost/containers/%s/archive?path=%s" % (_up.quote(ct, safe=""), _up.quote(path, safe="/"))
     try:
         p = _sp.run(["curl", "-sf", "--unix-socket", "/var/run/docker.sock", url], capture_output=True, timeout=20)
     except (FileNotFoundError, _sp.TimeoutExpired):
@@ -565,6 +566,12 @@ def act_check(a):
                 base = _os.path.dirname(base)
             if not _os.access(base or "/", _os.W_OK):
                 issues.append({"code": "save", "kind": "bad", "path": _os.path.join(STACKS, name)})
+            # a folder left from an earlier deployment of this name: a failed new deploy tidies its folder, and
+            # would take that deployment's kept files and backups with it
+            old = _os.path.join(STACKS, name)
+            if _os.path.isdir(old) and any(_os.path.exists(_os.path.join(old, f)) for f in
+                                           ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml", ".env", ".pp-backup")):
+                issues.append({"code": "dir_used", "kind": "bad", "path": old})
         elif a.get("dir") and not _os.access(a["dir"], _os.W_OK):
             issues.append({"code": "save", "kind": "bad", "path": a["dir"]})
         # images: on the server already, or on the registry
@@ -626,7 +633,8 @@ def act_save(a):
             kept_env = _os.path.join(bdir, ".env.%s" % stamp)
             _shutil.copy2(ep0, kept_env)
             _os.chmod(kept_env, 0o600)
-    with open(path + ".pp-new", "w", encoding="utf-8") as f:
+    fd = _os.open(path + ".pp-new", _os.O_WRONLY | _os.O_CREAT | _os.O_TRUNC, 0o600)
+    with _os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(yml if yml.endswith("\n") else yml + "\n")
     _os.replace(path + ".pp-new", path)
     wrote_env = False

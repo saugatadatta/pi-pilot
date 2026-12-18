@@ -538,3 +538,30 @@ body.ro #s-servers, body.ro #s-key, body.ro #s-watch, body.ro #s-users, body.ro 
 }
 .mailrows #mSec { width: 440px; max-width: 100%; } .mailrows #mSec button { flex: 1; }
 #gDialog.mailwide { width: min(720px, calc(100vw - 24px)); }
+
+/* ----- About ----- */
+.about-head { display: flex; align-items: center; gap: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--rowline); }
+.about-head .pmark { width: 44px; height: 44px; flex: none; }
+.about-head b { display: block; font: 700 22px/1.1 var(--display); }
+.about-head b em { font-style: normal; color: var(--accent); }
+.about-head span { display: block; margin-top: 4px; font-size: 12.5px; color: var(--muted); }
+.about-facts { margin: 6px 0 0; }
+.about-facts > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--rowline); font-size: 13px; }
+.about-facts dt { color: var(--muted); }
+.about-facts dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.about-facts a { color: var(--accent); text-decoration: none; }
+.about h4 { margin: 16px 0 6px; font: 650 12px var(--display); color: var(--muted); text-transform: none; }
+.about-libs { list-style: none; margin: 0; padding: 0; }
+.about-libs li { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 12px; padding: 6px 0; font-size: 12.5px; border-bottom: 1px solid var(--rowline); }
+.about-libs li:last-child { border-bottom: 0; }
+.about-libs span { color: var(--text-2); }
+.about-libs em { font-style: normal; color: var(--muted); font-size: 12px; }
+
+/* App Settings: the section picked in the menu keeps its title lit */
+.panel.sec-on > .ph { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+.panel.sec-on > .ph h3 { color: var(--accent); }
+.panel.sec-flash > .ph { animation: secflash 1.2s ease; }
+@keyframes secflash { 0%, 30% { background: color-mix(in srgb, var(--accent) 24%, var(--panel)); } 100% { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); } }
+/* links in settings and About: accent colour, no underline, same after a visit */
+#aboutRepo, #aboutRepo:visited, .about a, .about a:visited { color: var(--accent); text-decoration: none; font-weight: 600; }
+#aboutRepo:hover, .about a:hover { filter: brightness(1.15); }

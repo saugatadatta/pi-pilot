@@ -11,7 +11,7 @@ import re
 import time
 
 import imgcheck
-from host import host, q, HostError
+from host import host, q, HostError, with_arg
 from api_docker import pull_one
 from ctx import current
 from jobs import jobs, store
@@ -19,8 +19,8 @@ from autoupd import SELF_ID
 from web import HTTPError, json_response
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NAME_RX = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
-ENV_RX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+NAME_RX = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}\Z")
+ENV_RX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
 MAX_YAML = 96 * 1024
 OVERRIDE = "pi-pilot.labels.yml"
 LABEL = "io.pi-pilot.stack"
@@ -37,7 +37,7 @@ async def remote(req, timeout=120):
     payload = json.dumps(req)
     if len(payload) > 120 * 1024:
         raise HTTPError(413, "The compose file is too big")
-    r = await host.run(f"python3 -I - {q(payload)}", input=_script(), timeout=timeout, what="compose helper")
+    r = await host.run("python3 -I -", input=with_arg(_script(), payload), timeout=timeout, what="compose helper")
     if r.rc == 127 or "python3: not found" in r.err:
         raise HTTPError(502, "This server has no python3, which Compose checks need")
     try:
@@ -146,6 +146,9 @@ def _busy(name):
         raise HTTPError(409, f"{j.title} is still running. Wait for it to finish, then try again.")
     if (current().id, name) in _CLAIMED:
         raise HTTPError(409, f"Something else is already being done to {name}. Wait for it to finish, then try again.")
+    if jobs.running("autoupdate"):
+        # an update recreating containers at the same time could bring back what this removes, or undo what it deploys
+        raise HTTPError(409, "Automatic Update is running on this server. Wait for it to finish, then try again.")
 
 
 class _claim:
@@ -201,7 +204,7 @@ def key_line(text, path):
                 child = _ind(L[k])          # only keys directly inside the parent count
             if _ind(L[k]) != child:
                 continue
-            m = KEY_RX.match(L[k])
+            m = KEY_RX.match(L[k]) if len(L[k]) <= 400 else None
             if m and m.group(1).strip() == str(key):
                 hit = k
                 break
@@ -358,6 +361,9 @@ def explain(text, i, name):
         ln = key_line(text, ["version"])
         out.update(line=ln, title="version: is no longer used", why="Docker Compose ignores the version line and warns about it. It can be deleted.",
                    fix={"type": "drop_line", "line": ln, "label": "Delete The Line"} if ln else None)
+    elif c == "dir_used":
+        out.update(field="name", title=f"{i['path']} is already used",
+                   why=f"That folder still holds a compose file, .env or backups from an earlier deployment called {name}. Pick another name, or move that folder away first, so nothing in it is overwritten or lost.")
     elif c == "name_taken":
         out.update(field="name", title=f"{name} already exists on this server",
                    why="Deploying under the same name would take over that deployment's containers. Pick another name, or right-click one of its containers and choose Compose… to change it.")
@@ -600,10 +606,14 @@ def register(app):
             home = (await host.run("printf %s \"$HOME\"", timeout=10)).out.strip()
             files = p["files"] or [posixpath.join(p["dir"], "docker-compose.yml")]
             base = f"cd {q(p['dir'])} && docker compose -p {q(name)} " + " ".join(f"-f {q(f)}" for f in files)
-            r = await host.run(base + " down --remove-orphans" + (" -v" if with_vols else "") + " 2>&1", timeout=300)
+            r = await host.run(base + " down --remove-orphans 2>&1", timeout=300)
             out = [ln.strip() for ln in r.out.splitlines() if ln.strip()]
             if not r.ok:
                 raise HTTPError(400, (out[-1] if out else "Docker Compose couldn't remove it")[:400])
+            if with_vols and vols:
+                # only the volumes labelled with this deployment, the same list the confirmation showed
+                rv = await host.run("docker volume rm -- " + " ".join(q(v) for v in vols) + " 2>&1", timeout=120)
+                out += [ln.strip() for ln in rv.out.splitlines() if ln.strip() and ln.strip() not in vols]
             left = (await host.run(f"docker ps -aq --filter {q('label=com.docker.compose.project=' + name)}", timeout=20)).out.split()
             still = (await host.run(f"docker network ls --format '{{{{.Name}}}}' --filter {q('label=com.docker.compose.project=' + name)}", timeout=20)).out.split()
             kept_nets = await _net_users(still, set())
@@ -667,6 +677,16 @@ def register(app):
             raise HTTPError(400, "Give a full folder path")
         if owner and not re.fullmatch(r"[1-9]\d{0,9}:\d{1,10}", owner):
             raise HTTPError(400, "The owner must be a user number and group number, like 1000:1000")
+        path = posixpath.normpath(path)
+        # where the path really leads on the server (links followed), so /var/run or /./etc can't sneak past the list
+        rr = (await host.run(f"realpath -m -- {q(path)}; printf '%s\\n' \"$HOME\"", timeout=10)).out.splitlines()
+        real, home = (rr + [path, ""])[:2] if len(rr) >= 2 else (path, "")
+        inside = lambda y, x: y == x or y.startswith(x.rstrip("/") + "/")
+        # the signed-in user's own home is theirs (root's is /root), the rest of the system list is not
+        sysdir = None if home.startswith("/") and home != "/" and inside(real, home) else \
+            next((x for x in SYSTEM_DIRS for y in (path, real) if inside(y, x)), None)
+        if sysdir:
+            raise HTTPError(409, f"Pi Pilot won't create folders inside {sysdir}: pick a folder for data, like /data or /srv")
         existed = (await host.run(f"[ -e {q(path)} ] && echo Y || echo N", timeout=10)).out.strip() == "Y"
         if existed:
             # already there: nothing is changed, and a folder that exists is never given to another user
@@ -677,7 +697,7 @@ def register(app):
         async def hand_over(res):
             # the service runs as its own user: the new (last) folder becomes theirs, so the container can write to it
             if owner:
-                rc = await host.run(f"chown {q(owner)} {q(path)}", sudo=True, timeout=20)
+                rc = await host.run(f"chown -h -- {q(owner)} {q(path)}", sudo=True, timeout=20)
                 if rc.rc != 0:
                     raise HTTPError(409, f"Created {path}, but couldn't give it to user {owner}: {(rc.err or rc.out).strip()[:160] or 'sudo was refused'}")
                 res["owner"] = owner
@@ -685,8 +705,6 @@ def register(app):
         r = await remote({"do": "mkdir", "path": path}, timeout=20)
         if r.get("error") and "ermission" in r["error"]:
             # the parent belongs to root (e.g. /data): create it with sudo, then hand it to the user Pi Pilot signs in as
-            if any(path == x or path.startswith(x + "/") for x in SYSTEM_DIRS):
-                raise HTTPError(409, f"Pi Pilot won't create folders inside {path.split('/')[1] and '/' + path.split('/')[1]}: pick a folder for data, like /data or /srv")
             who = (await host.run("printf '%s:%s' \"$(id -un)\" \"$(id -gn)\"", timeout=10)).out.strip()
             u, g = who.split(":")[0], who.split(":")[-1]
             # every level that doesn't exist yet is created and handed to the user, not just the last one

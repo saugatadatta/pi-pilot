@@ -9,7 +9,7 @@ from host import host, q
 from live import live
 from web import HTTPError, json_response
 
-UNIT_RX = re.compile(r"^[A-Za-z0-9@_.\-]{1,120}$")
+UNIT_RX = re.compile(r"^[A-Za-z0-9@_.\-]{1,120}\Z")
 CAUTION = {"docker": "Stops every container, including this app", "containerd": "Docker depends on it; stopping it stops every container",
            "docker.socket": "Docker starts through it"}
 CRON_FIELD = r"(\*|\d{1,2}(-\d{1,2})?)(/\d{1,2})?(,(\*|\d{1,2}(-\d{1,2})?)(/\d{1,2})?)*"

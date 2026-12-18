@@ -18,6 +18,7 @@ import asyncssh
 
 import ctx
 import spa
+import version
 from host import Host, HostError, KEY, q
 from jobs import DATA, Jobs, Store, appstore, app_jobs
 from live import Live
@@ -563,6 +564,10 @@ def register(app):
                 note = f"Couldn't take Pi Pilot's key off the server ({e}); remove the pi-pilot line from its authorized_keys yourself."
         await registry.remove(s.id)
         return json_response({"ok": True, "note": note})
+
+    @app.route("GET", "/api/about")   # every signed-in user, Read Only too
+    async def about_info(req):
+        return json_response(version.about())
 
     @app.route("GET", "/api/app/key")
     async def key_info(req):

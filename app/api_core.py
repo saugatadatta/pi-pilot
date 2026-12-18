@@ -424,7 +424,7 @@ echo '#SELF'; cat /data/id_ed25519.pub 2>/dev/null
         await host.run(f"loginctl terminate-session {sid}", sudo=True, timeout=10, check=True, what="Sign out")
         return json_response({"ok": True})
 
-    KEY_RX = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/=]{40,} ?[\w@.\- ]{0,80}$")
+    KEY_RX = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/=]{40,} ?[\w@.\- ]{0,80}\Z")
 
     @app.route("POST", "/api/users/keys")
     async def add_key(req):

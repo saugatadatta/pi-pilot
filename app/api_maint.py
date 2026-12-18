@@ -9,7 +9,7 @@ from host import host, q
 from jobs import jobs, store
 from web import HTTPError, Stream, json_response
 
-PKG_RX = re.compile(r"^[a-z0-9][a-z0-9+.\-]{0,99}$")
+PKG_RX = re.compile(r"^[a-z0-9][a-z0-9+.\-]{0,99}\Z")
 KEEP_PKGS = {"openssh-server": "Pi Pilot connects through SSH", "openssh-client": "SSH", "network-manager": "Keeps the network connected",
              "wpasupplicant": "Wi-Fi login", "sudo": "Pi Pilot uses it for admin actions", "systemd": "Core system", "python3": "Pi Pilot's readers use it",
              "docker-ce": "Runs the containers, including this app", "containerd.io": "Docker depends on it", "nftables": "Firewall",
@@ -33,7 +33,7 @@ BACKUP_SETS = {
                                                      "root/.ssh", "opt"]},
     "home": {"label": "Home Folder", "paths": ["~"]},
 }
-NAME_RX = re.compile(r"^pi-pilot-[0-9]{8}-[0-9]{6}\.tar\.gz$")
+NAME_RX = re.compile(r"^pi-pilot-[0-9]{8}-[0-9]{6}\.tar\.gz\Z")
 
 
 def origin(uri):

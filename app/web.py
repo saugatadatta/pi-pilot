@@ -23,6 +23,19 @@ SEC_HEADERS = {
     # no-transform: proxies such as Cloudflare must not add their own scripts (the CSP above would block them anyway)
     "Cache-Control": "no-store, no-transform",
 }
+def is_https(req):
+    """True when the browser reached Pi Pilot over https: a proxy in front says so (X-Forwarded-Proto, Forwarded,
+    Cloudflare's CF-Visitor). A browser that fakes it only stops its own cookie from working over http."""
+    if req is None:
+        return False
+    h = req.headers
+    if (h.get("x-forwarded-proto") or "").split(",")[0].strip().lower() == "https":
+        return True
+    if "proto=https" in (h.get("forwarded") or "").lower():
+        return True
+    return '"scheme":"https"' in (h.get("cf-visitor") or "").replace(" ", "").lower()
+
+
 ASSET_RX = re.compile(rb'((?:src|href)="/[A-Za-z0-9_./-]+\.(?:js|css))"')
 PAGES = {"/": "/shell.html", "": "/shell.html", "/app": "/index.html", "/login": "/login.html",
          "/index.html": "/404", "/shell.html": "/404", "/login.html": "/404"}
@@ -125,7 +138,9 @@ class App:
         self.middleware = None
 
     def route(self, method, pattern, auth=True):
-        rx = re.compile("^" + re.sub(r"\{(\w+)\}", r"(?P<\1>[^/]+)", pattern) + "$")
+        # literal parts match exactly (dots are dots), and the whole path must match: nothing may trail it
+        parts = re.split(r"(\{\w+\})", pattern)
+        rx = re.compile("".join(f"(?P<{x[1:-1]}>[^/]+)" if x.startswith("{") else re.escape(x) for x in parts) + r"\Z")
 
         def deco(fn):
             self.routes.append((method, rx, fn, auth))
@@ -181,7 +196,7 @@ class App:
 
     async def dispatch(self, req):
         for method, rx, fn, auth in self.routes:
-            m = rx.match(req.path)
+            m = rx.fullmatch(req.path)
             if m and method == req.method:
                 req.params = m.groupdict()
                 if self.middleware:
@@ -195,7 +210,7 @@ class App:
                 if r is not None:
                     return r
             return self.static(req.path)
-        if any(rx.match(req.path) for _, rx, _, _ in self.routes):
+        if any(rx.fullmatch(req.path) for _, rx, _, _ in self.routes):
             raise HTTPError(405, "Method not allowed")
         raise HTTPError(404, "Not found")
 
@@ -302,7 +317,12 @@ class App:
         hdrs = dict(SEC_HEADERS)
         hdrs.update(res.headers)
         lines = []
+        https = is_https(req)
         for k, v in hdrs.items():
-            lines += [f"{k}: {x}" for x in v] if isinstance(v, (list, tuple)) else [f"{k}: {v}"]
+            vals = list(v) if isinstance(v, (list, tuple)) else [v]
+            if k.lower() == "set-cookie" and https:
+                # reached over https (directly or through a proxy such as Cloudflare): the browser must never send it over plain http
+                vals = [x if "; Secure" in x else x + "; Secure" for x in vals]
+            lines += [f"{k}: {x}" for x in vals]
         writer.write(("\r\n".join(head + lines) + "\r\n\r\n").encode() + body)
         await writer.drain()

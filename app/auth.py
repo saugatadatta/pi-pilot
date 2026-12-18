@@ -58,7 +58,8 @@ WORDS = ("acorn amber anchor apple arrow aspen atlas autumn badge bamboo banjo b
          "tulip tundra velvet violet walnut willow winter yarrow zephyr").split()
 RISKY = ("/api/app/users", "/api/app/key", "/api/users/keys", "/api/overclock/apply", "/api/overclock/stock",
          "/api/overclock/settings", "/api/firewall/enable", "/api/firewall/disable", "/api/firewall/port",
-         "/api/app/smtp", "/api/autoupdate", "/api/compose/deploy", "/api/compose/mkdir", "/api/compose/stack/delete")
+         "/api/app/smtp", "/api/autoupdate", "/api/compose/deploy", "/api/compose/mkdir", "/api/compose/stack/delete",
+         "/api/compose/stack/action", "/api/images/prune")
 RO_ALLOWED_POST = ("/api/auth/", "/api/notes/read")
 RO_BLOCKED_GET = ("/api/term", "/api/backup", "/api/app/", "/api/users", "/api/logs/export", "/api/compose")   # GET /api/app/servers is let through below
 RO_OPEN_GET = ("/api/app/servers",)
@@ -66,9 +67,11 @@ RO_OPEN_GET = ("/api/app/servers",)
 
 def _write(path, obj):
     tmp = path + ".tmp"
-    with open(tmp, "w") as f:
+    if os.path.exists(tmp):
+        os.unlink(tmp)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
         json.dump(obj, f, indent=1)
-    os.chmod(tmp, 0o600)
     os.replace(tmp, path)
 
 
@@ -173,9 +176,9 @@ class Auth:
                 pass
             if not code:
                 code = "-".join(secrets.token_hex(2).upper() for _ in range(3))
-                with open(SETUP_FILE, "w") as f:
+                fd = os.open(SETUP_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w") as f:
                     f.write(code)
-                os.chmod(SETUP_FILE, 0o600)
             log.warning("Pi Pilot is not set up yet. Setup code: %s", code)
 
     def _migrate(self):
@@ -357,7 +360,7 @@ class Auth:
     async def middleware(self, req, needs_auth):
         # the role checks below compare path prefixes: never let "..", "." or "//" bend a path past them
         dp = urllib.parse.unquote(req.path)
-        if "/../" in dp + "/" or "/./" in dp + "/" or "//" in dp or "\\" in dp:
+        if "/../" in dp + "/" or "/./" in dp + "/" or "//" in dp or "\\" in dp or any(ord(c) < 32 or ord(c) == 127 for c in dp):
             raise HTTPError(400, "Bad path")
         if req.method not in ("GET", "HEAD") and req.headers.get("x-pipilot") != "1":
             raise HTTPError(403, "Missing request header")
@@ -381,7 +384,8 @@ class Auth:
                 req.redact = ()   # every reply to a Read Only user has addresses blanked
             elif req.method not in ("GET", "HEAD"):
                 mode = self.settings()["stepup"]
-                risky = p.startswith(RISKY) or (p.startswith("/api/app/servers") and not p.endswith("/test")) or mode == "all"
+                risky = (p.startswith(RISKY) or (p.startswith("/api/app/servers") and not p.endswith("/test")) or mode == "all"
+                         or (p.startswith("/api/containers/") and p.endswith("/remove")))
                 if risky and not p.startswith("/api/auth/") and time.time() - s.get("code_t", 0) > STEPUP_SEC:
                     return json_response({"error": "Enter a code from your authenticator app to do this", "need_code": True}, 401)
             return None

@@ -58,7 +58,7 @@ async def middleware(req, needs_auth):
     r = await auth_mod.auth.middleware(req, needs_auth)
     if r is not None:
         return r
-    if req.path.startswith("/api/") and not req.path.startswith(("/api/auth/", "/api/app/")):
+    if req.path.startswith("/api/") and not req.path.startswith(("/api/auth/", "/api/app/")) and req.path != "/api/about":
         sid = req.query.get("s") or req.headers.get("x-pipilot-server") or ""
         s = servers.registry.get(sid)
         if not s or (req.role != "admin" and sid not in auth_mod.allowed_servers(req.user)):

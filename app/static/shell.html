@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -50,7 +50,7 @@
       <div class="panel" id="s-servers">
         <div class="ph"><h3>Servers</h3><span class="ph-right"><span class="aside" id="srvAside"></span><button class="btn primary sm admin-only" data-add><svg class="ico"><use href="#i-plus"/></svg>Add Server</button></span></div>
         <table class="srvtable">
-          <thead><tr><th>Server</th><th>Address</th><th>Sign-In</th><th>fwknop</th><th>Status</th><th class="admin-only">Watch</th><th class="acts admin-only"></th></tr></thead>
+          <thead><tr><th>Server</th><th>Address</th><th>Sign-In</th><th>fwknop</th><th>Status</th><th class="admin-only">Watch</th><th class="acts admin-only">Actions</th></tr></thead>
           <tbody id="srvBody"></tbody>
         </table>
       </div>
@@ -106,7 +106,7 @@
       <div class="panel admin-only" id="s-users">
         <div class="ph"><h3>Users</h3><span class="ph-right"><span class="aside" id="usersAside"></span><button class="btn primary sm" id="addUserBtn"><svg class="ico"><use href="#i-plus"/></svg>Add User</button></span></div>
         <table class="usertable">
-          <thead><tr><th>User</th><th>Role</th><th>Servers</th><th>Two-Step Sign-In</th><th>Last Sign-In</th><th class="acts"></th></tr></thead>
+          <thead><tr><th>User</th><th>Role</th><th>Servers</th><th>Two-Step Sign-In</th><th>Last Sign-In</th><th class="acts">Actions</th></tr></thead>
           <tbody id="userBody"></tbody>
         </table>
         <div class="roles">
@@ -122,9 +122,11 @@
       </div>
 
       <div class="panel" id="s-about">
-        <div class="ph"><h3>About</h3><span class="aside">Pi Pilot 2.0</span></div>
+        <div class="ph"><h3>About</h3><span class="aside" id="aboutVer"></span></div>
         <div class="rows">
           <div><span><b>How It Works</b><small>Agentless: Pi Pilot signs in to each server over SSH and runs ordinary commands. Nothing is installed on them.</small></span><span class="muted" id="aboutCount"></span></div>
+          <div><span><b>Licence</b><small>MIT: free to use, change and share, with no warranty</small></span><span class="muted"><a id="aboutRepo" href="https://github.com/saugatadatta/pi-pilot" target="_blank" rel="noopener">GitHub</a></span></div>
+          <div><span><b>Version And Libraries</b><small>Build, Python and the open-source parts Pi Pilot is built with</small></span><button class="btn sm" id="aboutMore">Show Details</button></div>
         </div>
       </div>
     </div>
@@ -141,6 +143,7 @@
   <hr>
   <button data-goto="settings" class="admin-only"><span><svg class="ico"><use href="#i-cog"/></svg>App Settings</span></button>
   <button data-theme-toggle><span><svg class="ico"><use href="#i-moon"/></svg><em>Dark Theme</em></span></button>
+  <button data-about><span><svg class="ico"><use href="#i-info"/></svg>About Pi Pilot</span></button>
 </div>
 <div class="menu acctmenu" id="acctMenu" role="menu">
   <div class="mwho"><span class="av lg" id="mAv">·</span><span><b id="mName"></b><small id="mRole"></small><small class="okline" id="mTs"><svg class="ico"><use href="#i-shield"/></svg>Two-Step Sign-In On</small></span></div>

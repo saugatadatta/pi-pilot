@@ -24,6 +24,10 @@ RUN pip install --no-cache-dir -r requirements.txt \
 
 COPY app ./
 
+# the commit this image was built from, shown in About
+ARG PIPILOT_BUILD=""
+ENV PIPILOT_BUILD=$PIPILOT_BUILD
+
 # Never runs as root inside the container. A new named volume takes the owner of the folder it is mounted on (set above).
 USER pipilot
 VOLUME ["/data"]

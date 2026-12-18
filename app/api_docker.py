@@ -1,5 +1,6 @@
 """Containers: list, actions, logs, image pulls with real byte progress
 (Docker Engine API over the socket, via curl on the Pi), clean-up, networks."""
+import urllib.parse
 import asyncio
 import json
 import re
@@ -7,11 +8,11 @@ import time
 
 import imgcheck
 from ctx import current
-from host import host, q, HostError, mask_cmd
+from host import host, q, HostError, mask_cmd, with_arg
 from jobs import jobs
 from web import HTTPError, SSE, Stream, json_response
 
-NAME_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
+NAME_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}\Z")
 SHELLS = ["/bin/bash", "/bin/sh", "/bin/ash", "/bin/zsh", "/busybox/sh"]
 SECRET_RX = re.compile(r"(pass|secret|token|key|auth|credential|cookie|pwd|server_user|smtp_user|_user$|username|api_id|access)", re.I)
 
@@ -79,7 +80,7 @@ async def pull_one(job, it, items):
     repo, tag = (ref.rsplit(":", 1) if ":" in ref.split("/")[-1] else (ref, "latest"))
     it["stage"] = "check"
     job.set(items=items)
-    url = f"http://localhost/v1.41/images/create?fromImage={repo}&tag={tag}"
+    url = "http://localhost/v1.41/images/create?" + urllib.parse.urlencode({"fromImage": repo, "tag": tag})
     proc = await host.process(f"curl -sS -N --unix-socket /var/run/docker.sock -X POST {q(url)}")
     layers = {}
     unpack_logged = False
@@ -362,7 +363,7 @@ def register(app):
         if todo:
             # Ask from the server itself: it is the machine that pulls, so its network and DNS are the right ones.
             script = open(imgcheck.__file__, encoding="utf-8").read()
-            rr = await host.run("python3 -I - " + q(json.dumps(todo)), input=script, timeout=60)
+            rr = await host.run("python3 -I -", input=with_arg(script, json.dumps(todo)), timeout=60)
             try:
                 got = json.loads(rr.out.strip().splitlines()[-1])
             except (ValueError, IndexError):

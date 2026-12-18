@@ -17,8 +17,8 @@ from jobs import DATA, appstore
 from web import HTTPError, json_response
 
 KEY_FILE = os.path.join(DATA, "smtp.key")
-HOST_RX = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9\-.]*[A-Za-z0-9])?$")
-ADDR_RX = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~\-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9\-.]{0,251}[A-Za-z0-9])?$")
+HOST_RX = re.compile(r"^(?=.{1,253}\Z)[A-Za-z0-9](?:[A-Za-z0-9\-.]*[A-Za-z0-9])?\Z")
+ADDR_RX = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~\-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9\-.]{0,251}[A-Za-z0-9])?\Z")
 SECS = ("starttls", "ssl", "none")
 C = {"ink": "#0f172a", "muted": "#64748b", "line": "#e2e8f0", "bg": "#f1f5f9", "accent": "#e11d63",
      "ok": "#059669", "warn": "#d97706", "info": "#0284c7", "bad": "#dc2626"}
@@ -80,7 +80,10 @@ def _clean(b, old, origin):
     pw = b.get("password")
     if pw is None or pw == "":
         if old.get("pass_enc") and user:
-            out["pass_enc"] = old["pass_enc"]          # blank keeps the saved one
+            # blank keeps the saved one, but only for the same mail server and user: never hand it to another server
+            if (host, port, user) != (old.get("host"), old.get("port"), old.get("user")):
+                raise HTTPError(400, "The mail server or user changed: enter the password again")
+            out["pass_enc"] = old["pass_enc"]
     else:
         pw = str(pw)
         if len(pw) > 500:
@@ -120,6 +123,8 @@ def _send_sync(s, subject, html_body, text_body):
             smtp.ehlo()
         pw = _password(s)
         if s.get("user") and pw is not None:
+            if s["sec"] not in ("ssl", "starttls"):
+                raise RuntimeError("Pi Pilot sends the mail password only over an encrypted connection: pick SSL or STARTTLS")
             smtp.login(s["user"], pw)
         smtp.send_message(msg)
     finally:

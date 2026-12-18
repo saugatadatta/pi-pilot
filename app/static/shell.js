@@ -92,6 +92,26 @@ function gdlg({ title, html = "", ok = "OK", cls = "btn primary", cancel = "Canc
   setTimeout(() => ($("#gBody input:not([type=checkbox]):not([type=radio])") || $("#gCancel")).focus(), 30);
   return new Promise(res => { gResolve = res; });
 }
+// ===================== About =====================
+async function openAbout() {
+  let a; try { a = await api("/api/about"); } catch (e) { return toast(e.message, "bad"); }
+  const mark = $("#appBtn .pmark").outerHTML;
+  gdlg({ title: "About Pi Pilot", ok: "", cancel: "Close", html: `<div class="about">
+    <div class="about-head">${mark}<div><b>Pi <em>Pilot</em></b><span>Manage Linux servers from the browser, agentless over SSH</span></div></div>
+    <dl class="about-facts">
+      <div><dt>Version</dt><dd>${esc(a.version)}</dd></div>
+      <div><dt>Build</dt><dd>${a.build ? esc(a.build.slice(0, 7)) : "Local copy"}</dd></div>
+      <div><dt>Licence</dt><dd>${esc(a.license)} · free to use, change and share, with no warranty</dd></div>
+      <div><dt>GitHub</dt><dd><a href="${esc(a.repo)}" target="_blank" rel="noopener">${esc(a.repo.replace("https://", ""))}</a></dd></div>
+      <div><dt>Python</dt><dd>${esc(a.python)}</dd></div>
+    </dl>
+    <h4>Built With</h4>
+    <ul class="about-libs">${a.libraries.map(([n, w, l]) => `<li><b>${esc(n)}</b><span>${esc(w)}</span><em>${esc(l)}</em></li>`).join("")}</ul>
+  </div>` });
+}
+$("#appMenu [data-about]").addEventListener("click", openAbout);
+$("#aboutMore").addEventListener("click", openAbout);
+
 function gClose(v) { $("#gDialog").classList.remove("mailwide"); $("#gScrim").classList.remove("on"); const r = gResolve; gResolve = null; gRun = null; if (r) r(v); }
 $("#gCancel").onclick = () => gClose(false);
 $("#gOk").onclick = async () => {
@@ -308,11 +328,16 @@ async function refreshServers() {
 function goSec(id) {
   try { sessionStorage.setItem("pp-sec", id); } catch { /* private */ }
   $$("#setnav button").forEach(x => x.classList.toggle("on", x.dataset.sec === id));
-  document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const sec = document.getElementById(id);
+  sec?.scrollIntoView({ behavior: "smooth", block: "start" });
+  // the picked section's title lights up, so it's clear which one it is even when the page can't scroll to it
+  $$(".panel.sec-on").forEach(x => { if (x !== sec) x.classList.toggle("sec-on", false); });
+  if (sec) { sec.classList.toggle("sec-flash", false); void sec.offsetWidth; sec.classList.add("sec-on", "sec-flash"); }
 }
 $("#setnav").addEventListener("click", e => { const b = e.target.closest("[data-sec]"); if (b) goSec(b.dataset.sec); });
 async function loadSettings() {
   renderAccount();
+  api("/api/about").then(a => { $("#aboutVer").textContent = `Version ${a.version}`; $("#aboutRepo").href = a.repo; }).catch(() => {});
   if (ME.role !== "admin") { goSec("s-account"); return; }   // Read Only: their own account and the theme, nothing else
   renderServers();
   try { SETTINGS = await api("/api/app/settings"); renderMonitoring(); } catch (e) { toast(e.message, "bad"); }

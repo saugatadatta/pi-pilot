@@ -43,6 +43,14 @@ class Result:
         return self
 
 
+def with_arg(script, payload):
+    """A helper script for `python3 -I -` with its request built in (as sys.argv[1]). The request travels on stdin
+    with the script, never on the command line, where any user of that server could read it in `ps`."""
+    import base64
+    b = base64.b64encode(payload.encode()).decode()
+    return f"import sys as _ppsys, base64 as _ppb64\n_ppsys.argv[1:] = [_ppb64.b64decode('{b}').decode()]\n" + script
+
+
 def q(s):
     return shlex.quote(str(s))
 

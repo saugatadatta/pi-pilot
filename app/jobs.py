@@ -129,10 +129,11 @@ class Store:
     def put(self, name, value, private=False):
         os.makedirs(self.folder, exist_ok=True)
         p = os.path.join(self.folder, name + ".json")
-        with open(p + ".tmp", "w") as f:
+        if os.path.exists(p + ".tmp"):
+            os.unlink(p + ".tmp")
+        fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
             json.dump(value, f, indent=1, default=str)
-        if private:
-            os.chmod(p + ".tmp", 0o600)
         os.replace(p + ".tmp", p)
 
     def drop(self, name):
