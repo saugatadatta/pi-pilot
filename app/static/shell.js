@@ -180,7 +180,14 @@ $$("#appMenu button, #acctMenu button").forEach(b => b.addEventListener("click",
 
 // tooltips
 const tip = $("#tip");
+// On touch screens a tap fakes a hover that never ends, so tips would stay up: ignore hovers that come
+// from a touch, and hide any tip on the next touch or scroll.
+let tipTouchAt = 0;
+const tipHide = () => tip.classList.remove("on");
+addEventListener("touchstart", () => { tipTouchAt = Date.now(); tipHide(); }, { passive: true, capture: true });
+addEventListener("scroll", tipHide, { passive: true, capture: true });
 document.addEventListener("mouseover", e => {
+  if (Date.now() - tipTouchAt < 1500) return;
   const el = e.target.closest("[data-tip]"); if (!el || !el.dataset.tip) return;
   tip.textContent = el.dataset.tip; tip.classList.add("on");
   const r = el.getBoundingClientRect(), w = tip.offsetWidth;

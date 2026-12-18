@@ -154,7 +154,14 @@ function stream(path, handlers) {
 const tip = $("#tip");
 const iconRail = matchMedia("(min-width: 701px) and (max-width: 1100px)");
 function showTip(text, x, y) { tip.textContent = text; tip.classList.add("on"); const w = tip.offsetWidth, h = tip.offsetHeight; tip.style.left = Math.min(Math.max(8, x - w / 2), innerWidth - w - 8) + "px"; tip.style.top = (y - h - 10 < 8 ? y + 22 : y - h - 10) + "px"; }
+// On touch screens a tap fakes a hover that never ends, so tips would stay up: ignore hovers that come
+// from a touch, and hide any tip on the next touch or scroll.
+let tipTouchAt = 0;
+const tipHide = () => tip.classList.remove("on");
+addEventListener("touchstart", () => { tipTouchAt = Date.now(); tipHide(); }, { passive: true, capture: true });
+addEventListener("scroll", tipHide, { passive: true, capture: true });
 document.addEventListener("mouseover", e => {
+  if (Date.now() - tipTouchAt < 1500) return;
   const nv = e.target.closest(".rail .nav");
   if (nv && iconRail.matches) { const r = nv.getBoundingClientRect(); tip.textContent = nv.querySelector(".lbl").textContent; tip.classList.add("on"); tip.style.left = r.right + 8 + "px"; tip.style.top = r.top + (r.height - tip.offsetHeight) / 2 + "px"; return; }
   const el = e.target.closest("[data-tip]"); if (!el || !el.dataset.tip) return; const r = el.getBoundingClientRect(); showTip(el.dataset.tip, r.left + r.width / 2, r.top);
