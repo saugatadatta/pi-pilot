@@ -373,6 +373,7 @@ class Term:
         self.id = f"t{next(_tids)}{int(time.time()) % 10000}"
         self.kind, self.title, self.proc = kind, title, proc
         self.buf = bytearray()
+        self.total = 0          # bytes produced since the session started; buf holds the last part of them
         self.subs = set()
         self.alive = True
         self.task = asyncio.create_task(self._pump())
@@ -384,10 +385,11 @@ class Term:
                 if not chunk:
                     break
                 self.buf += chunk
+                self.total += len(chunk)
                 if len(self.buf) > 131072:
                     del self.buf[:len(self.buf) - 131072]
                 for qq in list(self.subs):
-                    qq.put_nowait(chunk)
+                    qq.put_nowait((chunk, self.total))
         except Exception:  # noqa: BLE001
             pass
         finally:
@@ -588,28 +590,43 @@ def register(app):
         if not t:
             raise HTTPError(404, "Session ended")
 
+        # ?from=N: the page already has the first N bytes (it reconnected), so send only what came after.
+        # Without it, or if those bytes have already left the buffer, the page gets the whole buffer and a reset.
+        try:
+            frm = int(req.query.get("from") or -1)
+        except ValueError:
+            frm = -1
+
+        def pack(b, end, reset=False):
+            return {"d": base64.b64encode(b).decode(), "o": end, **({"reset": 1} if reset else {})}
+
         async def gen():
             qq = asyncio.Queue()
             t.subs.add(qq)
             try:
-                if t.buf:
-                    yield "data", base64.b64encode(bytes(t.buf)).decode()
+                start = t.total - len(t.buf)
+                if 0 <= frm and start <= frm <= t.total:
+                    if frm < t.total:
+                        yield "data", pack(bytes(t.buf[frm - start:]), t.total)
+                elif t.buf:
+                    yield "data", pack(bytes(t.buf), t.total, reset=frm >= 0)
                 if not t.alive:
                     yield "end", "{}"
                     return
                 while True:
-                    chunk = await qq.get()
-                    if chunk is None:
+                    item = await qq.get()
+                    if item is None:
                         yield "end", "{}"
                         return
+                    chunk, end = item
                     while not qq.empty():
                         more = qq.get_nowait()
                         if more is None:
-                            yield "data", base64.b64encode(chunk).decode()
+                            yield "data", pack(chunk, end)
                             yield "end", "{}"
                             return
-                        chunk += more
-                    yield "data", base64.b64encode(chunk).decode()
+                        chunk += more[0]; end = more[1]
+                    yield "data", pack(chunk, end)
             finally:
                 t.subs.discard(qq)
         return SSE(gen())

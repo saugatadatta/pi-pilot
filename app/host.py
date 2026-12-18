@@ -68,6 +68,7 @@ class _Conn:
         self.lock = asyncio.Lock()
         self.fail_until = 0.0
         self.backoff = 1.0
+        self.full_until = 0.0     # the server refused a channel here: use another connection for a while
 
 
 class Host:
@@ -117,29 +118,72 @@ class Host:
                 log.warning("ssh connect to %s failed: %s", self.cfg.get("host"), self.last_error)
                 raise HostError(self.last_error) from e
 
-    async def _acquire(self):
-        # Prefer an open connection with spare channels; open another only when needed.
+    async def _acquire(self, long=False, wait=0.0):
+        # Prefer an open connection with spare channels; open another only when needed. Long-running streams
+        # (terminals, log views) leave one place per connection free, so short commands always get through;
+        # a short command waits a moment for a place rather than failing.
+        limit = MAX_CHANNELS - 1 if long else MAX_CHANNELS
+        deadline = time.monotonic() + wait
+        while True:
+            slot = self._free(limit)
+            if slot is not None:
+                break
+            if time.monotonic() >= deadline:
+                raise HostError(f"All the SSH sessions Pi Pilot uses for this server ({len(self.pool) * limit}) are busy. "
+                                "Close a terminal or log view and try again.")
+            await asyncio.sleep(0.25)
+        slot.users += 1            # claim the place before connecting, so requests arriving together spread out
+        try:
+            conn = await self._connect(slot)
+        except BaseException:
+            self._release(slot)
+            raise
+        return slot, conn
+
+    def _free(self, limit):
+        now = time.monotonic()
         for slot in sorted(self.pool, key=lambda s: (s.conn is None or s.conn.is_closed(), s.users)):
-            if slot.users < MAX_CHANNELS:
-                conn = await self._connect(slot)
-                slot.users += 1
-                return slot, conn
-        raise HostError("too many open channels")
+            if slot.users < limit and slot.full_until <= now:
+                return slot
+        return None
 
     def _release(self, slot):
         slot.users = max(0, slot.users - 1)
 
+    def _drop(self, slot, conn):
+        # Forget a broken connection, and close it: a dropped-but-open connection kept its sessions on the server.
+        if slot.conn is conn:
+            slot.conn = None
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def _refused(self, slot, long=False):
+        # sshd said no to one more session on this connection (MaxSessions). Rest it for a while and
+        # retry once on another connection of the pool, opening one if there's room.
+        log.warning("ssh %s refused a channel on a connection with %d in use; trying another", self.cfg.get("host"), slot.users)
+        slot.full_until = time.monotonic() + 30
+        self._release(slot)
+        return await self._acquire(long=long, wait=0 if long else 10)
+
     async def run(self, cmd, sudo=False, timeout=30, input=None, check=False, what=None):
         if sudo and self.cfg.get("user") != "root":   # signed in as root already: no sudo needed (it may not even be installed)
             cmd = "sudo -n sh -c " + q(cmd)
-        slot, conn = await self._acquire()
+        slot, conn = await self._acquire(wait=15)
         try:
-            r = await asyncio.wait_for(conn.run(cmd, input=input, check=False), timeout)
+            try:
+                r = await asyncio.wait_for(conn.run(cmd, input=input, check=False), timeout)
+            except asyncssh.ChannelOpenError:
+                slot, conn = await self._refused(slot)
+                r = await asyncio.wait_for(conn.run(cmd, input=input, check=False), timeout)
             res = Result(r.exit_status if r.exit_status is not None else -1, r.stdout or "", r.stderr or "")
         except asyncio.TimeoutError as e:
             raise HostError(f"{what or 'command'} timed out after {timeout} s") from e
+        except asyncssh.ChannelOpenError as e:      # refused on both tries: the connections themselves are fine
+            raise HostError("The server refused another SSH session (its MaxSessions limit). Try again in a moment.") from e
         except (asyncssh.Error, OSError) as e:
-            slot.conn = None
+            self._drop(slot, conn)
             raise HostError(str(e)) from e
         finally:
             self._release(slot)
@@ -151,13 +195,20 @@ class Host:
         """Start a long-running process. Caller must call close_process(handle)."""
         if sudo and self.cfg.get("user") != "root":   # signed in as root already: no sudo needed (it may not even be installed)
             cmd = "sudo -n sh -c " + q(cmd)
-        slot, conn = await self._acquire()
+        slot, conn = await self._acquire(long=True)
+        kw = {"encoding": None}
+        if term:
+            kw.update(term_type=term, term_size=size or (100, 30))
         try:
-            kw = {"encoding": None}
-            if term:
-                kw.update(term_type=term, term_size=size or (100, 30))
-            proc = await conn.create_process(cmd, **kw)
-        except Exception:
+            try:
+                proc = await conn.create_process(cmd, **kw)
+            except asyncssh.ChannelOpenError:
+                slot, conn = await self._refused(slot, long=True)
+                proc = await conn.create_process(cmd, **kw)
+        except asyncssh.ChannelOpenError as e:
+            self._release(slot)
+            raise HostError("The server refused another SSH session (its MaxSessions limit). Close a terminal or log view and try again.") from e
+        except BaseException:      # includes cancellation: never keep a slot counted for a channel we don't hold
             self._release(slot)
             raise
         if stdin_text is not None:

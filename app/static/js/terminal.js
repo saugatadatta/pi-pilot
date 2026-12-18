@@ -50,12 +50,27 @@ function makeTerm(s) {
   });
   attach(s);
 }
+// Output arrives numbered by byte offset. If the stream drops (network blip, laptop asleep), it reconnects asking
+// only for what came after the last byte shown, so nothing is printed twice.
 function attach(s) {
-  s.es?.close();
-  s.es = stream(`/api/term/${s.id}/out`, {
-    data: b64 => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); s.term.write(u); },
+  s.es?.close(); clearTimeout(s.retryT);
+  s.off ??= -1;
+  s.es = stream(`/api/term/${s.id}/out${s.off >= 0 ? `?from=${s.off}` : ""}`, {
+    open: () => { s.tries = 0; },
+    data: m => {
+      if (typeof m !== "object" || m === null) return;
+      if (m.reset) s.term.reset();
+      const bin = atob(m.d), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      s.term.write(u); s.off = m.o;
+    },
     end: () => { s.es?.close(); s.ended = true; s.term.write(`\r\n\x1b[90m[Session ended. Close the tab, or press Enter to ${s.kind === "container" ? "pick a shell again" : "start a new one"}.]\x1b[0m\r\n`); renderTabs(); },
-    error: () => { if (s.es?.readyState === 2 && !s.ended) { s.ended = true; s.term.write("\r\n\x1b[90m[Lost the session.]\x1b[0m\r\n"); renderTabs(); } },
+    error: () => {
+      if (s.ended) return;
+      s.es?.close();      // don't let the browser reconnect on its own: it would ask for everything again
+      s.tries = (s.tries || 0) + 1;
+      if (s.tries > 6) { s.ended = true; s.term.write("\r\n\x1b[90m[Lost the session.]\x1b[0m\r\n"); renderTabs(); return; }
+      s.retryT = setTimeout(() => { if (!s.ended) attach(s); }, Math.min(1000 * s.tries, 5000));
+    },
   });
 }
 // Input is sent in order, batching whatever was typed while the last request was on its way.
@@ -95,7 +110,7 @@ async function newSession(kind, name, opts = {}) {
 }
 function closeSession(i, quiet) {
   const s = TM.list[i]; if (!s) return;
-  s.es?.close(); if (!s.ended) api(`/api/term/${s.id}/close`, {}).catch(() => {});
+  s.es?.close(); clearTimeout(s.retryT); if (!s.ended) api(`/api/term/${s.id}/close`, {}).catch(() => {});
   s.term.dispose(); s.el.remove(); TM.list.splice(i, 1);
   if (!TM.list.length) { if (!quiet) hideDock(); TM.active = -1; renderTabs(); return; }
   activate(Math.min(TM.active, TM.list.length - 1));

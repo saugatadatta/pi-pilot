@@ -219,16 +219,32 @@ class App:
             await writer.drain()
             last = time.monotonic()
             agen = res.gen
+            nxt = None
             try:
                 while True:
-                    try:
-                        ev, data = await asyncio.wait_for(agen.__anext__(), 15)
-                    except asyncio.TimeoutError:
+                    # Keep one pending read of the generator across pings: wait_for would cancel it on timeout,
+                    # which ends the generator, so every quiet stream used to close after 15 s and reconnect.
+                    if nxt is None:
+                        nxt = asyncio.ensure_future(agen.__anext__())
+                    done, _ = await asyncio.wait({nxt}, timeout=15)
+                    if not done:
                         writer.write(b": ping\n\n")
                         await writer.drain()
                         continue
+                    try:
+                        ev, data = nxt.result()
                     except StopAsyncIteration:
+                        nxt = None
                         break
+                    except Exception as e:  # noqa: BLE001
+                        # the stream's own code failed (e.g. the server refused an SSH session): tell the page, don't crash
+                        nxt = None
+                        log.warning("stream %s ended: %s", req.path, e)
+                        msg = str(e) if e.__class__.__name__ == "HostError" else f"{type(e).__name__}: {e}"
+                        writer.write(("event: fail\n" + "data: " + json.dumps({"error": msg}) + "\n\n").encode())
+                        await writer.drain()
+                        break
+                    nxt = None
                     payload = data if isinstance(data, str) else json.dumps(data, separators=(",", ":"), default=str)
                     if getattr(req, "redact", None) is not None:
                         payload = redact(payload, req.redact)
@@ -239,6 +255,12 @@ class App:
             except (ConnectionError, asyncio.CancelledError):
                 pass
             finally:
+                if nxt is not None and not nxt.done():
+                    nxt.cancel()
+                    try:
+                        await nxt
+                    except BaseException:  # noqa: BLE001
+                        pass
                 try:
                     await agen.aclose()
                 except Exception:  # noqa: BLE001
