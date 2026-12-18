@@ -1,7 +1,9 @@
 // Pi Pilot Help window: topics on the left, the article on the right. Opens at the topic for the screen in use.
 (() => {
   const T = window.PP_HELP || [], BY = Object.fromEntries(T.map(t => [t.id, t]));
-  const SIZES = window.PP_HELP_SIZES || {};     // width and height of each picture, so its space is kept before it loads
+  const SIZES = window.PP_HELP_SIZES || {};
+  // "Pi Pilot" in titles in the logo's two tones
+  const brand = h => h.replace(/\bPi Pilot\b/g, '<span class="hbrand">Pi <em>Pilot</em></span>');     // width and height of each picture, so its space is kept before it loads
   const $ = s => document.querySelector(s);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const icon = n => `<svg class="ico"><use href="#i-${n}"/></svg>`;
@@ -42,7 +44,7 @@
   function block(b) {
     if (b.img) return `<figure><button class="hshot" data-zoom="/help/img/${esc(b.img)}" aria-label="Show larger"><img src="/help/img/${esc(b.img)}" alt="${esc(b.cap || "")}"${(SIZES[b.img] ? ` width="${SIZES[b.img][0]}" height="${SIZES[b.img][1]}"` : "")} decoding="async"></button>${b.cap ? `<figcaption>${md(b.cap)}</figcaption>` : ""}</figure>`;
     if (b.features) return `<div class="hfeat c${b.features.length % 3 === 0 ? 3 : 2}">${b.features.map(([ic, t, d]) => `<div>${icon(ic)}<span><b>${esc(t)}</b><small>${md(d)}</small></span></div>`).join("")}</div>`;
-    if (b.h) return `<h4>${md(b.h)}</h4>`;
+    if (b.h) return `<h4>${brand(md(b.h))}</h4>`;
     if (b.p) return `<p>${md(b.p)}</p>`;
     if (b.steps) return `<ol class="hsteps">${b.steps.map(x => `<li>${md(x)}</li>`).join("")}</ol>`;
     if (b.list) return `<ul class="hlist">${b.list.map(x => `<li>${md(x)}</li>`).join("")}</ul>`;
@@ -63,7 +65,7 @@
   function show(id) {
     const t = BY[id] || T[0]; cur = t.id;
     const i = T.indexOf(t), prev = T[i - 1], next = T[i + 1];
-    $("#helpArt").innerHTML = `<div class="hcrumb">${esc(t.group)}</div><h3>${icon(t.icon)}<span>${esc(t.title)}</span></h3><p class="hsum">${md(t.sum)}</p>`
+    $("#helpArt").innerHTML = `<div class="hcrumb">${esc(t.group)}</div><h3>${icon(t.icon)}<span>${brand(esc(t.title))}</span></h3><p class="hsum">${md(t.sum)}</p>`
       + t.blocks.map(block).join("")
       + `<footer class="hfoot">${prev ? `<button class="btn" data-help-go="${prev.id}">‹ ${esc(prev.title)}</button>` : "<span></span>"}${next ? `<button class="btn" data-help-go="${next.id}">${esc(next.title)} ›</button>` : ""}</footer>`;
     $("#helpArt").scrollTop = 0;
