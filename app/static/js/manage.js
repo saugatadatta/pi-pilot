@@ -383,7 +383,8 @@ function taskMenu(id, x, y, btn) {
     <button data-v="edit" ${user ? "" : "disabled"}>Edit…</button><button data-v="log" ${t.kind === "app" ? "disabled" : ""}>View Last Output</button><hr>
     <button data-v="delete" class="danger" ${user ? "" : "disabled"}>Delete…<kbd>${t.kind === "app" ? "Container" : user ? "Del" : "System"}</kbd></button>`;
   const fn = v => taskAction(v, t);
-  if (btn) menuAt(btn, html, fn); else openMenu(html, x, y, fn);
+  const items = document.body.classList.contains("ro") ? `<button data-v="log" ${t.kind === "app" ? "disabled" : ""}>View Last Output</button>` : html;
+  if (btn) menuAt(btn, items, fn); else openMenu(items, x, y, fn);
 }
 async function taskAction(v, t) {
   if (v === "toggle") { if (await act("/api/tasks/toggle", { id: t.id, on: !t.on }, `${t.name} ${t.on ? "disabled" : "enabled"}`)) loadTasks(); }

@@ -517,13 +517,17 @@ def register(app):
     # ---------- jobs ----------
     @app.route("GET", "/api/jobs")
     async def list_jobs(req):
-        return json_response({"jobs": [j.info() for j in sorted(jobs.jobs.values(), key=lambda j: -j.started)]})
+        # Compose deploy logs can quote the compose file, which Read Only users may not open
+        hide = ("compose",) if getattr(req, "role", "admin") != "admin" else ()
+        return json_response({"jobs": [j.info() for j in sorted(jobs.jobs.values(), key=lambda j: -j.started) if j.kind not in hide]})
 
     @app.route("GET", "/api/jobs/{jid}")
     async def follow_job(req):
         j = jobs.get(req.params["jid"])
         if not j:
             raise HTTPError(404, "That job has finished and is no longer kept")
+        if j.kind == "compose" and getattr(req, "role", "admin") != "admin":
+            raise HTTPError(403, "Read-only users can't open this")
         return SSE(j.follow())
 
     @app.route("POST", "/api/jobs/{jid}/cancel")

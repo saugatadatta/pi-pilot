@@ -272,7 +272,7 @@ function cpPull(its, step) {
   const box = $("#cpPull");
   if (!its.length) { box.hidden = true; return; }
   box.hidden = false;
-  const pctOf = i => ["same", "done", "local"].includes(i.stage) ? 100 : i.total ? (i.dl * .65 + i.ex * .35) / i.total * 100 : i.stage === "check" ? 5 : 0;
+  const pctOf = i => ["same", "done", "local"].includes(i.stage) ? 100 : i.total ? (i.dl * .5 + i.ex * .5) / i.total * 100 : i.stage === "check" ? 5 : 0;
   const totalB = its.reduce((a, i) => a + (i.total || 0), 0), doneB = its.reduce((a, i) => a + (i.dl || 0), 0);
   const pct = its.reduce((a, i) => a + pctOf(i) * ((i.total || 0) + 8e6), 0) / its.reduce((a, i) => a + (i.total || 0) + 8e6, 0);
   const finished = step > 2 || its.every(i => ["same", "done", "local"].includes(i.stage));
@@ -282,11 +282,11 @@ function cpPull(its, step) {
     if (i.stage === "same") return `Up To Date<small>no download</small>`;
     if (i.stage === "local") return `On This Server<small>not on a registry</small>`;
     if (i.stage === "dl") return `${fmt.bytes(i.dl)} / ${fmt.bytes(i.total)}<small>${fmt.rate(i.speed)} · downloading</small>`;
-    if (i.stage === "ex") return i.ex ? `${fmt.bytes(i.ex)} / ${fmt.bytes(i.total)}<small>${fmt.rate(i.speed)} · writing to disk</small>` : `Unpacking<small>${fmt.bytes(i.total)} downloaded · writing to disk</small>`;
+    if (i.stage === "ex") return `${i.lt ? `Unpacking ${Math.min(i.ld + 1, i.lt)} of ${i.lt} Layers` : "Unpacking"}<small>${i.ex ? `${fmt.bytes(i.ex)} of ${fmt.bytes(i.total)} written` : `${fmt.bytes(i.total)} downloaded`}${i.ex_size ? ` · this layer ${fmt.bytes(i.ex_size)}, ${i.ex_secs || 0} s` : " · writing to disk"}</small>`;
     if (i.stage === "error") return `<span class="bad">Failed</span><small>${esc(i.error || "")}</small>`;
     return `<span class="ok">Downloaded</span><small>${i.total ? fmt.bytes(i.total) + " · " : ""}newer image</small>`;
   };
-  box.innerHTML = `<div class="cp-pullhead"><b>${finished ? "Images Ready" : "Pulling Images"}</b><span class="num">${finished ? `${its.length} image${its.length > 1 ? "s" : ""}` : `${pct.toFixed(0)}% · ${fmt.bytes(doneB)} of ${fmt.bytes(totalB)}`}</span></div>
+  box.innerHTML = `<div class="cp-pullhead"><b>${finished ? "Images Ready" : "Pulling Images"}</b><span class="num">${finished ? `${its.length} image${its.length > 1 ? "s" : ""}` : `${pct.toFixed(0)}% · ${its.some(i => i.stage === "ex") ? `${fmt.bytes(its.reduce((a, i) => a + (i.ex || 0), 0))} of ${fmt.bytes(totalB)} written` : `${fmt.bytes(doneB)} of ${fmt.bytes(totalB)}`}`}</span></div>
     ${its.map(i => `<div class="pull-row"><span><b>${esc((i.names || []).join(", ") || i.image.split("/").pop())}</b><code>${esc(i.image)}</code></span><div class="pbar ${["done", "same", "local"].includes(i.stage) ? "done" : i.stage === "wait" ? "idle" : ""}"><i style="width:${pctOf(i)}%"></i></div><span class="stat">${st(i)}</span></div>`).join("")}`;
 }
 async function cpDeploy() {

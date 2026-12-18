@@ -295,8 +295,18 @@ def explain(text, i, name):
     elif c == "dir":
         out.update(line=first_line(text, i["path"]), title=f"Folder {i['path']} doesn't exist",
                    why="Docker would create it owned by root, and many images can't write to a root-owned folder. Create it first so it belongs to your user."
-                       + (" Its parent folder needs admin rights, so Pi Pilot creates it with sudo and then hands it to your user." if i.get("sudo") else ""),
+                       + (" Its parent folder needs admin rights, so Pi Pilot creates it with sudo and then hands it to your user." if i.get("sudo") else "")
+                       + _runs_as(i),
                    fix={"type": "mkdir", "path": i["path"], "label": "Create The Folder"})
+    elif c == "vol_perm":
+        out.update(line=key_line(text, ["services", svc, "user"]), title=f"{svc} may not be able to write to volume {i['vol']}",
+                   why=f"{svc} runs as user {i['user']}, but a new volume starts out owned by root, unless the image already has "
+                       f"{i['target']} owned by that user. If {svc} stops with \"Permission denied\", remove user: {i['user']}, "
+                       "or use a folder on the server owned by that user instead of the volume.")
+    elif c == "bind_perm":
+        out.update(line=first_line(text, i["path"]), title=f"{svc} can't write to {i['path']}",
+                   why=f"{svc} runs as user {i['user']}, but {i['path']} belongs to {i['owner']} and others can't write to it. "
+                       f"Give it to that user on the server (chown {i['uid']}:{i['gid']} {i['path']}), or add :ro to the mount if {svc} only reads it.")
     elif c == "file_missing":
         ln = first_line(text, i["path"].lstrip("./") if i.get("local") else i["path"])
         where = f"the deployment's folder ({i.get('dir')}), which only holds the compose file" if i.get("local") else "this server"
@@ -306,7 +316,8 @@ def explain(text, i, name):
     elif c == "dir_needed":
         out.update(line=first_line(text, i["path"]), title=f"Folder {i['path']} must exist first",
                    why="This mount is written in the long form, which doesn't create missing folders: Docker would refuse to start "
-                       f"{svc}. Create it first." + (" Its parent needs admin rights, so Pi Pilot creates it with sudo and hands it to your user." if i.get("sudo") else ""),
+                       f"{svc}. Create it first." + (" Its parent needs admin rights, so Pi Pilot creates it with sudo and hands it to your user." if i.get("sudo") else "")
+                       + _runs_as(i),
                    fix={"type": "mkdir", "path": i["path"], "label": "Create The Folder"})
     elif c == "save":
         out.update(title="Pi Pilot can't save the file there", why=f"{i['path']} isn't writable by the user Pi Pilot signs in as, so the file can't be written.")
@@ -328,10 +339,18 @@ def explain(text, i, name):
     return out
 
 
+def _runs_as(i):
+    if not i.get("runs_as"):
+        return ""
+    return (f" Note: {i['runs_svc']} runs as user {i['runs_as']}, but the folder will belong to the user Pi Pilot signs in as "
+            f"(uid {i['me']}), so {i['runs_svc']} may still not be able to write to it. Change its owner after creating it "
+            f"(chown {i['runs_as']} {i['path']}).")
+
+
 PASSED = [("docker", "Docker Compose file check"), ("port", "Ports free on the server"), ("cname", "Container names free"),
           ("net", "Networks: drivers, bridge names and subnets free"), ("ip", "Fixed addresses valid and free"),
-          ("vol", "Volumes: no clash"), ("dir", "Folders and files exist"), ("env", "Variables set"), ("img", "Image tags on the registry")]
-GROUP = {"port": "port", "port_dup": "port", "cname": "cname", "net_missing": "net", "net_shared": "net", "vol_missing": "vol", "vol_shared": "vol",
+          ("vol", "Volumes: no clash"), ("dir", "Folders and files exist, and are writable"), ("env", "Variables set"), ("img", "Image tags on the registry")]
+GROUP = {"port": "port", "port_dup": "port", "cname": "cname", "net_missing": "net", "net_shared": "net", "vol_missing": "vol", "vol_shared": "vol", "vol_perm": "vol", "bind_perm": "dir",
          **{k: "net" for k in ("net_driver", "net_swarm", "net_ifname_bad", "net_ifname_used", "net_subnet_bad", "net_subnet_host", "net_gateway",
                                "net_range", "net_overlap", "net_route", "net_twin", "net_changed")},
          **{k: "ip" for k in ("ip_bad", "ip_scale", "ip_v6", "ip_nosubnet", "ip_outside", "ip_reserved", "ip_dup", "ip_taken", "ip_in_range")},
@@ -489,13 +508,33 @@ def register(app):
 async def stream_cmd(job, cmd, on_line=None, timeout=900):
     proc = await host.process(cmd + " 2>&1")
     tail = []
+    last = {"t": time.monotonic(), "since": time.monotonic(), "ln": "", "said": 0.0}
+
+    async def tick():
+        # Docker can go quiet for a minute or more (on a Pi, creating a container from a big image):
+        # say what it is still doing, so the log never looks stuck
+        while True:
+            await asyncio.sleep(5)
+            now = time.monotonic()
+            if now - last["t"] >= 15 and now - last["said"] >= 15:
+                last["said"] = now
+                m = re.match(r"\s*(Container|Network|Volume)\s+(\S+)\s+(\w+)", last["ln"])
+                verb = {"Recreate": "recreating", "Create": "creating", "Waiting": "waiting for"}.get(m.group(3), m.group(3).lower()) if m else ""
+                what = f"{verb} {m.group(1).lower()} {m.group(2)}" if m and verb.endswith(("ing", "for")) else "working"
+                if m and m.group(3) in ("Creating", "Recreate") and m.group(1) == "Container":
+                    what += " (Docker is preparing its file system; big images take longer)"
+                job.log(f"… still {what}, {int(now - last['since'])} s")
+
+    ticker = asyncio.ensure_future(tick())
     try:
         async def read():
             async for ln in proc.lines():
-                ln = ln.rstrip()
+                ln = ln.strip()   # Compose indents its own lines by one space; keep the log flush left
                 if not ln:
                     continue
                 job.log(ln)
+                last["t"] = last["since"] = time.monotonic()
+                last["ln"], last["said"] = ln, 0.0
                 tail.append(ln)
                 del tail[:-30]
                 if on_line:
@@ -503,6 +542,7 @@ async def stream_cmd(job, cmd, on_line=None, timeout=900):
         await asyncio.wait_for(read(), timeout)
         code = await proc.wait()
     finally:
+        ticker.cancel()
         proc.close()
     return code, tail
 

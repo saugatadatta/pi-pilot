@@ -1400,3 +1400,12 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
 .iconbtn.nbtn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
 .iconbtn.nbtn.danger:hover:not(:disabled) { color: var(--bad); border-color: var(--bad); }
 .drawer .ph .btns { flex: none; flex-wrap: nowrap; }
+
+/* Containers toolbar icon buttons: Check For Updates spins while it runs */
+.iconbtn.busy .ico { animation: auspin 1s linear infinite; }
+.iconbtn.busy:disabled { opacity: 1; color: var(--accent); }
+#containers .ph .btns > .iconbtn.nbtn { width: 28px; height: 28px; }
+#containers .ph .btns > .iconbtn.nbtn .ico { width: 15px; height: 15px; }
+/* spinners in server pages (the keyframes lived only in the shell's stylesheet, so these stood still) */
+@keyframes spin { to { transform: rotate(360deg); } }
+.cp-spin { display: inline-block; }

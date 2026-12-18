@@ -66,6 +66,13 @@ async def check_name(name):
         raise HTTPError(404, f"No container called {name}")
 
 
+def _hb(n):
+    for u in ("B", "KB", "MB", "GB"):
+        if n < 1024 or u == "GB":
+            return f"{n:.0f} {u}" if u == "B" else f"{n:.1f} {u}"
+        n /= 1024
+
+
 async def pull_one(job, it, items):
     """Pull one image through the Docker API, keeping it["total"/"dl"/"ex"/"speed"/"stage"] current in job.items."""
     ref = it["image"]
@@ -75,6 +82,7 @@ async def pull_one(job, it, items):
     url = f"http://localhost/v1.41/images/create?fromImage={repo}&tag={tag}"
     proc = await host.process(f"curl -sS -N --unix-socket /var/run/docker.sock -X POST {q(url)}")
     layers = {}
+    unpack_logged = False
     last_t, last_b = time.monotonic(), 0
     status_line = ""
     try:
@@ -92,27 +100,53 @@ async def pull_one(job, it, items):
                 continue
             if not lid or lid == tag:
                 continue
-            L = layers.setdefault(lid, {"total": 0, "dl": 0, "ex": 0})
+            # Only real layers count. Docker also reports internal pieces (config, index) as "Download complete";
+            # they never get a size and would hold the bar at "downloading" forever.
+            if st in ("Pulling fs layer", "Waiting", "Downloading", "Extracting", "Already exists"):
+                L = layers.setdefault(lid, {"total": 0, "dl": 0, "ex": 0, "got": False, "done": False, "layer": False})
+                # real layers announce themselves; other downloads (index, attestations) are fetched but never unpacked
+                if st != "Downloading":
+                    L["layer"] = True
+            else:
+                L = layers.get(lid)
+                if L is None:
+                    continue
             if st == "Downloading" and pd.get("total"):
                 L["total"], L["dl"] = pd["total"], pd.get("current", 0)
-                it["stage"] = "dl"
+                if it["stage"] != "ex":
+                    it["stage"] = "dl"
             elif st in ("Download complete", "Verifying Checksum"):
-                L["dl"] = L["total"]
-            elif st == "Extracting" and pd.get("total"):
-                L["total"] = L["total"] or pd["total"]
-                L["dl"] = L["total"]
-                L["ex"] = pd.get("current", 0)
+                L["dl"], L["got"] = L["total"], True
+            elif st == "Extracting":
+                L["got"], L["dl"] = True, L["total"]
                 it["stage"] = "ex"
+                if pd.get("units") == "s":
+                    # containerd image store: no byte count while unpacking, so time each layer here
+                    L.setdefault("t0", time.monotonic())
+                    it["ex_layer"], it["ex_size"] = lid, L["total"]
+                    it["ex_secs"] = int(time.monotonic() - L["t0"])
+                elif pd.get("total"):
+                    L["total"] = L["total"] or pd["total"]
+                    L["ex"] = pd.get("current", 0)
             elif st == "Pull complete":
                 L["dl"] = L["ex"] = L["total"]
+                L["got"] = L["done"] = True
+                n = sum(1 for x in layers.values() if x["layer"])
+                k = sum(1 for x in layers.values() if x["layer"] and x["done"])
+                if it.get("ex_layer") == lid:
+                    it["ex_secs"], it["ex_size"] = 0, 0
+                job.log(f"{ref}: unpacked layer {k} of {n}" + (f" ({_hb(L['total'])})" if L["total"] else ""))
             elif st == "Already exists":
                 layers.pop(lid, None)
             it["total"] = sum(x["total"] for x in layers.values())
             it["dl"] = sum(x["dl"] for x in layers.values())
             it["ex"] = sum(x["ex"] for x in layers.values())
-            # everything is downloaded: Docker is unpacking now (newer Docker may not report its progress, or may queue it)
-            if it["stage"] == "dl" and it["total"] and it["dl"] >= it["total"] and all(x["total"] and x["dl"] >= x["total"] for x in layers.values()):
-                it["stage"] = "ex"
+            it["lt"] = sum(1 for x in layers.values() if x["layer"])
+            it["ld"] = sum(1 for x in layers.values() if x["layer"] and x["done"])
+            # everything is downloaded: Docker is unpacking now (it may not report that, or queue it)
+            if it["stage"] in ("dl", "ex") and not unpack_logged and layers and all(x["got"] or (x["total"] and x["dl"] >= x["total"]) for x in layers.values()):
+                it["stage"], unpack_logged = "ex", True
+                job.log(f"{ref}: downloaded {_hb(it['total'])}, unpacking {it['lt']} layer{'s' if it['lt'] != 1 else ''}")
             now = time.monotonic()
             if now - last_t >= 0.5:
                 moved = (it["ex"] if it["stage"] == "ex" else it["dl"])

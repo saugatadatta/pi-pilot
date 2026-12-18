@@ -125,7 +125,8 @@ $("#procBody").addEventListener("contextmenu", e => {
   e.preventDefault(); e.stopPropagation(); PR.sel = +r.dataset.pid; renderProcs();
   const p = selProc(); if (!p) return;
   const can = canTouch(p);
-  openMenu(p.kind === "Kernel" ? `<button disabled>Kernel threads can't be ended</button><hr><button data-v="details">Details</button>`
+  openMenu(document.body.classList.contains("ro") ? `<button data-v="details">Details</button>`
+    : p.kind === "Kernel" ? `<button disabled>Kernel threads can't be ended</button><hr><button data-v="details">Details</button>`
     : `<button data-v="end" ${can ? "" : "disabled"}>End Process<kbd>Del</kbd></button><button data-v="kill" class="danger" ${can ? "" : "disabled"}>Force End</button><button data-v="prio" ${can ? "" : "disabled"}>Change Priority…</button><hr>
        ${p.kind === "Container" ? `<button data-v="restart">Restart Container ${esc(p.group)}</button>` : p.kind === "Service" ? `<button data-v="restart">Restart Service ${esc(p.unit)}</button>` : ""}
        <button data-v="copy">Copy Command Line</button><hr><button data-v="details">Details</button>`, e.clientX, e.clientY, v => procAction(v, p));
@@ -411,10 +412,10 @@ async function loadCts() {
 }
 // Image updates: does each image's registry have a newer one? Checked from the server, cached 6 hours.
 async function loadImgUpd(fresh) {
-  CT.updBusy = true; const b = $("#btnUpd"); if (b) { b.disabled = true; b.textContent = "Checking…"; }
+  CT.updBusy = true; const b = $("#btnUpd"); if (b) { b.disabled = true; b.classList.add("busy"); }
   try { const d = await api("/api/images/updates" + (fresh ? "?fresh=1" : "")); CT.upd = d.images || {}; CT.updAt = d.checked; }
   catch (e) { if (fresh) toast(e.message, "bad"); }
-  CT.updBusy = false; if (b) { b.disabled = false; b.textContent = "Check For Updates"; }
+  CT.updBusy = false; if (b) { b.disabled = false; b.classList.remove("busy"); }
   if (current === "containers") renderCts();
   if (fresh && CT.upd) { const n = CT.list.filter(c => ["update", "recreate"].includes(updState(c)?.[0])).length; toast(n ? `${n} container${n > 1 ? "s have" : " has"} an image update` : "All images are up to date", n ? "warn" : "ok"); }
 }
@@ -506,7 +507,9 @@ function ctMenu(name, btn, x, y) {
   const up = run || paused;   // a paused container can be stopped or restarted, not started
   const html = `<button data-v="logs">Show Logs</button><button data-v="${up ? "stop" : "start"}" ${self && up ? "disabled" : ""}>${up ? "Stop…" : "Start"}</button><button data-v="restart" ${up ? "" : "disabled"}>Restart…</button><button data-v="shell" ${run ? "" : "disabled"}>Open Shell Inside</button><hr>${document.body.classList.contains("ro") ? "" : c.compose ? `<button data-v="compose">${stackBy(c) === "portainer" ? "View Compose…" : "Compose…"}<kbd>${esc(c.compose)}</kbd></button><hr>` : `<button disabled data-tip="Not started from a compose file or a Portainer stack, so there's no file to show. Use + Deploy to make it one.">Compose…<kbd>None</kbd></button><hr>`}
     <button data-v="${c.state === "paused" ? "unpause" : "pause"}" ${self || !(run || c.state === "paused") ? "disabled" : ""}>${c.state === "paused" ? "Resume" : "Pause"}</button><button data-v="pull">Pull Latest Image</button><button data-v="auto">Auto-Update…</button><button data-v="recreate">Recreate With Latest Image…</button><button data-v="policy">Restart Policy…</button><button data-v="inspect">Details</button><hr><button data-v="remove" class="danger" ${self ? "disabled" : ""}>Remove Container…</button>`;
-  if (btn) menuAt(btn, html, v => ctAction(v, name)); else openMenu(html, x, y, v => ctAction(v, name));
+  // Read Only: only what looks, nothing that changes (the server refuses those anyway)
+  const items = document.body.classList.contains("ro") ? '<button data-v="logs">Show Logs</button><button data-v="auto">Auto-Update…</button>' : html;
+  if (btn) menuAt(btn, items, v => ctAction(v, name)); else openMenu(items, x, y, v => ctAction(v, name));
 }
 $("#ckAll").onchange = e => { CT.list.forEach(c => e.target.checked ? CT.sel.add(c.name) : CT.sel.delete(c.name)); renderCts(); };
 $("#bulkClear").onclick = () => { CT.sel.clear(); renderCts(); };
@@ -571,7 +574,7 @@ async function startPull(names) {
 }
 function renderPull(its, info) {
   const done = info.state !== "running";
-  const pctOf = i => i.stage === "same" || i.stage === "done" ? 100 : i.total ? (i.dl * .65 + i.ex * .35) / i.total * 100 : i.stage === "check" ? 5 : 0;
+  const pctOf = i => i.stage === "same" || i.stage === "done" ? 100 : i.total ? (i.dl * .5 + i.ex * .5) / i.total * 100 : i.stage === "check" ? 5 : 0;
   const totalB = its.reduce((a, i) => a + (i.total || 0), 0), doneB = its.reduce((a, i) => a + (i.dl || 0), 0);
   const pct = its.length ? its.reduce((a, i) => a + pctOf(i) * ((i.total || 0) + 8e6), 0) / its.reduce((a, i) => a + (i.total || 0) + 8e6, 0) : 0;
   const cur = its.find(i => ["check", "dl", "ex"].includes(i.stage));
@@ -585,7 +588,7 @@ function renderPull(its, info) {
     if (i.stage === "check") return "Checking registry";
     if (i.stage === "same") return `Up To Date<small>no download</small>`;
     if (i.stage === "dl") return `${fmt.bytes(i.dl)} / ${fmt.bytes(i.total)}<small>${fmt.rate(i.speed)} · downloading</small>`;
-    if (i.stage === "ex") return i.ex ? `${fmt.bytes(i.ex)} / ${fmt.bytes(i.total)}<small>${fmt.rate(i.speed)} · writing to disk</small>` : `Unpacking<small>${fmt.bytes(i.total)} downloaded · writing to disk</small>`;
+    if (i.stage === "ex") return `${i.lt ? `Unpacking ${Math.min(i.ld + 1, i.lt)} of ${i.lt} Layers` : "Unpacking"}<small>${i.ex ? `${fmt.bytes(i.ex)} of ${fmt.bytes(i.total)} written` : `${fmt.bytes(i.total)} downloaded`}${i.ex_size ? ` · this layer ${fmt.bytes(i.ex_size)}, ${i.ex_secs || 0} s` : " · writing to disk"}</small>`;
     if (i.stage === "error") return `<span class="bad">Failed</span><small>${esc(i.error || "")}</small>`;
     return `<span class="ok">Downloaded</span><small>${fmt.bytes(i.total)} · newer image</small>`;
   };
@@ -595,7 +598,7 @@ function renderPull(its, info) {
 }
 $("#btnPull").onclick = () => startPull();
 $("#btnUpd").onclick = () => loadImgUpd(true);
-async function loadUnused() { try { const u = await api("/api/images/unused"); $("#btnPrune").dataset.tip = `${u.total} images, ${u.active} in use · ${u.reclaimable} could be freed`; CT.unused = u; } catch { /* button stays */ } }
+async function loadUnused() { try { const u = await api("/api/images/unused"); $("#btnPrune").dataset.tip = `Remove Unused Images: ${u.total} images, ${u.active} in use · ${u.reclaimable} could be freed`; CT.unused = u; } catch { /* button stays */ } }
 $("#btnPrune").onclick = () => {
   const u = CT.unused || {};
   confirmDo("Remove Unused Images?", `<p>Deletes image versions no container uses${u.reclaimable ? `, freeing about <b>${esc(u.reclaimable.split(" ")[0])}</b>` : ""}. Images in use stay.</p><ul><li>An old version can be pulled again if needed.</li></ul>`, "Remove Images", "btn primary", async () => {

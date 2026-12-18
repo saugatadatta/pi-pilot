@@ -526,6 +526,38 @@ def act_check(a):
                     issues.append({"code": "dir_needed", "kind": "bad", "svc": sn, "path": src, "sudo": sudo})
                 else:
                     issues.append({"code": "dir", "kind": "warn", "svc": sn, "path": src, "sudo": sudo})
+        # services the file runs as a numeric non-root user (user: 1000 or 1000:1000): can they write where they mount?
+        me = _os.getuid()
+        for sn, s in services.items():
+            um = _re.match(r"^(\d+)(?::(\d+))?$", str(s.get("user") or "").strip())
+            if not um or um.group(1) == "0":
+                continue
+            uid, gid, u = int(um.group(1)), (int(um.group(2)) if um.group(2) else None), str(s.get("user")).strip()
+            for m in s.get("volumes") or []:
+                if m.get("read_only"):
+                    continue
+                if m.get("type") == "volume":
+                    v = (cfg.get("volumes") or {}).get(m.get("source")) or {}
+                    real = v.get("name") or m.get("source")
+                    if real and not v.get("external") and real not in vols:
+                        issues.append({"code": "vol_perm", "kind": "warn", "svc": sn, "vol": m.get("source"), "target": m.get("target"), "user": u})
+                elif m.get("type") == "bind":
+                    src = (m.get("source") or "").rstrip("/") or "/"
+                    if _os.path.isdir(src):
+                        st = _os.stat(src)
+                        if not ((st.st_uid == uid and st.st_mode & 0o200) or (gid is not None and st.st_gid == gid and st.st_mode & 0o020)
+                                or st.st_mode & 0o002):
+                            try:
+                                import pwd as _pwd
+                                owner = _pwd.getpwuid(st.st_uid).pw_name
+                            except Exception:  # noqa: BLE001
+                                owner = str(st.st_uid)
+                            issues.append({"code": "bind_perm", "kind": "warn", "svc": sn, "path": src, "user": u, "uid": uid,
+                                           "gid": gid if gid is not None else uid, "owner": owner})
+                    elif uid != me:
+                        for i in issues:
+                            if i.get("code") in ("dir", "dir_needed") and i.get("path") == src:
+                                i.update(runs_as=u, runs_svc=sn, me=me)
         # where the file goes
         if mode == "new":
             base = STACKS
