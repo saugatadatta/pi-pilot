@@ -100,3 +100,12 @@
 @media (max-width: 700px) { .hfeat, .hfeat.c3 { grid-template-columns: 1fr; } }
 .hbrand { white-space: nowrap; }
 .hbrand em { font-style: normal; color: var(--accent); }
+
+/* download button and command block */
+.help-art .hdl { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+.help-art .hdl .ico { width: 17px; height: 17px; }
+.hcode { position: relative; margin: 0 0 16px; border: 1px solid var(--border); background: var(--sunken, var(--hover)); }
+.hcode pre { margin: 0; padding: 12px 52px 12px 14px; font: 13px/1.6 var(--mono); color: var(--text); white-space: pre-wrap; word-break: break-all; }
+.hcode .btn.icon { position: absolute; top: 7px; right: 7px; width: 30px; height: 30px; padding: 0; justify-content: center; }
+.hcode .btn.icon .ico { width: 16px; height: 16px; }
+.hcode .btn.icon:hover { background: var(--accent); border-color: var(--accent); color: #fff; }

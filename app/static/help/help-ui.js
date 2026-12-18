@@ -11,7 +11,7 @@
   const md = s => esc(s)
     .replace(/\[\[([a-z0-9-]+)\|([^\]]+)\]\]/g, (_, id, t) => BY[id] ? `<a href="#" data-help-go="${id}">${t}</a>` : t)
     .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*([^*]+)\*/g, "<em>$1</em>");
-  const text = t => [t.title, t.sum, ...t.blocks.flatMap(b => [b.p, b.h, b.tip, b.warn, b.cap, ...(b.steps || []), ...(b.list || []), ...(b.features || []).flat()])].filter(Boolean).join(" ").toLowerCase();
+  const text = t => [t.title, t.sum, ...t.blocks.flatMap(b => [b.p, b.h, b.tip, b.warn, b.cap, b.code, b.dl?.[2], ...(b.steps || []), ...(b.list || []), ...(b.features || []).flat()])].filter(Boolean).join(" ").toLowerCase();
   const INDEX = Object.fromEntries(T.map(t => [t.id, text(t)]));
 
   const host = document.createElement("div");
@@ -50,6 +50,8 @@
     if (b.list) return `<ul class="hlist">${b.list.map(x => `<li>${md(x)}</li>`).join("")}</ul>`;
     if (b.tip) return `<div class="hnote tip">${icon("info")}<p>${md(b.tip)}</p></div>`;
     if (b.warn) return `<div class="hnote warn">${icon("alert")}<p>${md(b.warn)}</p></div>`;
+    if (b.dl) return `<p><a class="btn hdl" href="${esc(b.dl[0])}" download="${esc(b.dl[1])}">${icon("download")}<span>${esc(b.dl[2])}</span></a></p>`;
+    if (b.code) return `<div class="hcode"><pre>${esc(b.code)}</pre><button type="button" class="btn icon" data-help-copy data-tip="Copy" aria-label="Copy">${icon("copy")}</button></div>`;
     return "";
   }
   // bring the current topic into view in the left list, centred, without moving anything else
@@ -112,6 +114,8 @@
     if (e.target === host) return close();
     const g = e.target.closest("[data-help-go]"); if (g) { e.preventDefault(); show(g.dataset.helpGo); return; }
     const z = e.target.closest("[data-zoom]"); if (z) { zoom.querySelector("img").src = z.dataset.zoom; zoom.classList.add("on"); }
+    const c = e.target.closest("[data-help-copy]");
+    if (c) copyText(c.parentElement.querySelector("pre").textContent).then(ok => toast(ok ? "Copied" : "Couldn't copy: select the text and copy it", ok ? "ok" : "bad"));
   });
   zoom.addEventListener("click", () => zoom.classList.remove("on"));
   $("#helpArt").addEventListener("load", e => { if (e.target.matches?.(".hshot img")) e.target.classList.add("in"); }, true);

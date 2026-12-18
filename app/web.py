@@ -36,6 +36,7 @@ def is_https(req):
     return '"scheme":"https"' in (h.get("cf-visitor") or "").replace(" ", "").lower()
 
 
+mimetypes.add_type("text/x-shellscript", ".sh")   # the fwknop setup script in Help
 mimetypes.add_type("image/webp", ".webp")   # Help screenshots, whatever the system's own list says
 ASSET_RX = re.compile(rb'((?:src|href)="/[A-Za-z0-9_./-]+\.(?:js|css))"')
 PAGES = {"/": "/shell.html", "": "/shell.html", "/app": "/index.html", "/login": "/login.html",

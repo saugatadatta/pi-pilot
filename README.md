@@ -114,6 +114,18 @@ checked every time after. **Edit Connection…** in a server's menu changes any 
 server then opens SSH for Pi Pilot's address for a short time. Enter the key and HMAC key, or read them from the fwknop
 client's QR image. Pi Pilot never changes a server's firewall to open SSH itself.
 
+To set fwknop up on a Debian or Ubuntu server, use
+[`fwknop-server-setup.sh`](app/static/help/fwknop-server-setup.sh) (also under **Help → Adding A Server**). It installs
+fwknopd, makes the keys, closes the SSH port to everyone who hasn't knocked (knock only, or with one trusted address)
+and shows the client settings as text or a QR code. A wrong setting undoes itself after 5 minutes.
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/saugatadatta/pi-pilot/main/app/static/help/fwknop-server-setup.sh
+sudo bash fwknop-server-setup.sh            # set up (or show the current setup)
+sudo bash fwknop-server-setup.sh --show-text   # client settings as text   (--show-qr: as a QR code)
+sudo bash fwknop-server-setup.sh --clear-ip    # knock only: remove the trusted address
+```
+
 ## Screens
 
 | Group | Screens |
