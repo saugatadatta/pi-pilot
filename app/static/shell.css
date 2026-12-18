@@ -1,5 +1,5 @@
 /* The shell: band, server tabs, Pi Pilot menu, App Settings. Flat, square, light by default; reuses app.css tokens. */
-body.shell { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+body.shell { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
 
 /* ---------- band ---------- */
 .band { height: 56px; flex: none; display: flex; align-items: stretch; background: var(--rail); border-bottom: 1px solid var(--border); position: relative; z-index: 20; }
@@ -56,7 +56,7 @@ body.shell { display: flex; flex-direction: column; height: 100vh; overflow: hid
 
 
 /* ---------- app menu ---------- */
-.appmenu { top: 56px; left: 0; width: 320px; max-height: calc(100vh - 68px); overflow: auto; padding-top: 0; border-radius: 0 !important; }
+.appmenu { top: 56px; left: 0; width: 320px; max-height: calc(100vh - 68px); max-height: calc(100dvh - 68px); overflow: auto; padding-top: 0; border-radius: 0 !important; }
 .amsearch { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 9px; padding: 0 12px; height: 44px; margin: 0 -1px 4px 0; background: var(--panel-solid); border-bottom: 1px solid var(--border); }
 .amsearch .ico { width: 16px; height: 16px; color: var(--muted); flex: none; }
 .amsearch input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 13.5px; }

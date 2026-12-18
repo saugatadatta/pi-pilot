@@ -64,6 +64,7 @@
 .hnote.warn .ico { color: var(--warn); }
 
 .hfoot { display: flex; justify-content: space-between; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--border); }
+.hfoot .btn:last-child:not(:first-child) { justify-content: flex-end; text-align: right; }   /* the next page reads from the right edge */
 
 .helpzoom { position: fixed; inset: 0; z-index: 95; display: none; place-items: center; padding: 24px; background: rgba(0, 0, 0, .78); cursor: zoom-out; }
 .helpzoom.on { display: grid; animation: fade .15s ease; }

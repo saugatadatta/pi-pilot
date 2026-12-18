@@ -771,8 +771,10 @@ async function depHistory(name) {
     $$("#depTabs [data-dt]").forEach(b => b.classList.toggle("on", b.dataset.dt === view));
     const yb = $('#depTabs [data-dt="yml"]'); yb.disabled = !cur?.yml;
     yb.dataset.tip = cur?.yml ? "The compose file this deploy used (.env values are never kept)" : "Not kept for this run: only deploys made after this update keep their compose file";
-    const log = $("#depLog"); log.classList.toggle("yml", view === "yml");
-    log.textContent = !cur ? "" : view === "yml" ? cur.yml : (cur.lines || []).join("\n");
+    const log = $("#depLog"), yml = view === "yml" && !!cur;
+    log.classList.toggle("yml", yml); log.classList.toggle("cp-hl", yml);
+    if (yml) log.innerHTML = cur.yml.split("\n").map(yLine).join("\n");   // same colouring as the Compose window (yLine escapes)
+    else log.textContent = !cur ? "" : (cur.lines || []).join("\n");
     log.scrollTop = view === "yml" ? 0 : 1e9;
     $("#depCopy").dataset.tip = view === "yml" ? "Copy the compose file" : "Copy this log";
   };
