@@ -400,6 +400,8 @@ addEventListener("resize", () => { if (current === "performance") { renderPerfLi
 VIEWS.performance = { enter: () => { DRIVE = null; PINFO = null; DNETS = null; renderPerf(); }, theme: () => renderPerf() };
 
 // ===================== containers =====================
+// the column headings sit right under the locked toolbar, however tall it is (it wraps on small screens)
+new ResizeObserver(() => { const h = $("#ctHead"); h.parentElement.style.setProperty("--cth", h.offsetHeight + "px"); }).observe($("#ctHead"));
 const CT = { list: [], sel: new Set(), focus: UI.ct || null, tab: "logs", follow: true, es: null, filter: "", timer: null, pull: null, inspect: {} };
 const POLICY = { "unless-stopped": "Unless Stopped", always: "Always", "on-failure": "On Failure", no: "Never" };
 async function loadCts() {

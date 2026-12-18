@@ -422,6 +422,9 @@ svg .lbl { font: 11px var(--num); }
 @keyframes logIn { from { background: var(--accent-soft); } to { background: transparent; } }
 .ct-split { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ct-split > .panel:first-child { overflow-x: auto; }
+/* the toolbar (with the download and selection bars) and the column headings stay put while the list scrolls */
+.ct-head { position: sticky; top: 0; left: 0; z-index: 4; background: var(--panel-solid); }
+#ctTable thead th { top: var(--cth, 0px); z-index: 3; background: var(--panel-solid); box-shadow: inset 0 -1px 0 var(--border); }
 .ct-split > .panel:last-child { flex: 1; min-height: 240px; display: flex; flex-direction: column; border-bottom: 0; }
 .ct-split .logbody { flex: 1; min-height: 0; display: flex; }
 .ct-split > .panel:last-child { position: relative; }
@@ -710,10 +713,24 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 18px; background: var
   .rows .found { white-space: normal; }
   #containers.view.fill.on { display: block; overflow: auto; }
   .ct-split { display: block; }
+  .ct-split > .panel:first-child { max-height: 68dvh; overflow: auto; }   /* its own scroll box, so the toolbar and headings stay at its top */
   .ct-grip { display: none; }
   .ct-split .logbody { height: 360px; }
   .loghead .btns { width: 100%; }
   .loghead .search { flex: 1 1 140px; width: auto !important; }
+  /* name on one line with its details trimmed beside it; tabs and Download, then filter and Follow */
+  .loghead .who { width: 100%; }
+  .loghead .who b { flex: none; white-space: nowrap; }
+  .loghead .who span { flex: 1 1 auto; min-width: 0; }
+  .loghead .btns #ctTabs { order: 1; }
+  .loghead .btns #ctDl { order: 2; margin-left: auto; }
+  .loghead .btns #ctFilter { order: 3; flex: 1 1 calc(100% - 150px); min-width: 0; }
+  .loghead .btns #followTabs { order: 4; }
+  /* Containers toolbar: Deploy and the buttons on one line, the running count under them */
+  #containers .ph { flex-wrap: wrap; row-gap: 6px; }
+  #containers .ph > .btns:last-child { display: contents; }
+  #containers .ph .ph-left { margin-right: auto; }
+  #containers .ph #ctAside { order: 9; flex-basis: 100%; font-size: 12px; }
   .facts { grid-template-columns: minmax(0, 1fr); }
   .pstats { grid-template-columns: minmax(0, 1fr); }
   .bigstats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
