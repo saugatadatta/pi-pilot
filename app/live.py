@@ -167,6 +167,7 @@ class Live:
                                    "echo \"S $s $(loginctl show-session $s -p Remote -p RemoteHost -p TTY -p Name -p Timestamp -p IdleSinceHint -p Type -p Class | tr '\\n' '|')\"; done",
                                    timeout=20)
                 cont, _, sess = r.out.partition("---")
+                own = host.own_sessions()
                 self.containers = dict(ln.split(" ", 1) for ln in cont.split("\n") if " " in ln)
                 ss = {}
                 for ln in sess.splitlines():
@@ -176,7 +177,14 @@ class Live:
                     kv = dict(x.split("=", 1) for x in rest.split("|") if "=" in x)
                     rhost, tty, name, ts = kv.get("RemoteHost", ""), kv.get("TTY", ""), kv.get("Name", ""), kv.get("Timestamp", "")
                     idle, typ, cls = kv.get("IdleSinceHint", ""), kv.get("Type", ""), kv.get("Class", "")
-                    ours = rhost in ("127.0.0.1", "::1") or (rhost and rhost == host.local_ip) or rhost == os.environ.get("PIPILOT_SELF_IP", "")
+                    # Pi Pilot's own sessions are told by session number, not address: on a server reached from
+                    # home, Pi Pilot and your own logins share one address. Only if the numbers couldn't be read
+                    # is the address used, so the app's connection is never offered for sign-out by mistake.
+                    if own:
+                        ours = sid in own
+                    else:
+                        ours = bool(rhost) and (rhost in ("127.0.0.1", "::1") or rhost == host.local_ip
+                                                or rhost == os.environ.get("PIPILOT_SELF_IP", ""))
                     ss["u:session-" + sid] = {"id": sid, "user": name, "from": rhost or "local", "tty": tty, "since": ts,
                                               "idle": idle, "type": typ, "class": cls, "ours": ours,
                                               "label": "Pi Pilot (This App)" if ours else f"{name} from {rhost or 'this server'}"}

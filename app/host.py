@@ -69,6 +69,10 @@ def mask_cmd(cmd):
     return _JWT_RX.sub("\u2022" * 6, cmd)
 
 
+# The connection's logind session: pam_systemd sets XDG_SESSION_ID; else its cgroup names it (session-N.scope).
+SESSION_ID_SH = r'''echo "${XDG_SESSION_ID:-$(sed -n 's/.*session-\([0-9][0-9]*\)\.scope.*/\1/p' /proc/self/cgroup 2>/dev/null | head -n 1)}"'''
+
+
 class _Conn:
     def __init__(self):
         self.conn = None
@@ -77,6 +81,7 @@ class _Conn:
         self.fail_until = 0.0
         self.backoff = 1.0
         self.full_until = 0.0     # the server refused a channel here: use another connection for a while
+        self.sid = ""             # the server's login session (logind) for this connection: Pi Pilot's own
 
 
 class Host:
@@ -114,6 +119,7 @@ class Host:
                     self.local_ip = slot.conn.get_extra_info("sockname")[0]
                 except Exception:  # noqa: BLE001
                     pass
+                slot.sid = await self._session_id(slot.conn)
                 return slot.conn
             except Exception as e:  # noqa: BLE001
                 slot.conn = None
@@ -125,6 +131,22 @@ class Host:
                     self.down_since = time.time()
                 log.warning("ssh connect to %s failed: %s", self.cfg.get("host"), self.last_error)
                 raise HostError(self.last_error) from e
+
+    @staticmethod
+    async def _session_id(conn):
+        """The login session number this connection got on the server. Every channel on one SSH connection
+        shares its session, so this is how Pi Pilot tells its own sessions from anyone else's, even when they
+        come from the same address."""
+        try:
+            r = await asyncio.wait_for(conn.run(SESSION_ID_SH, check=False), 8)
+            sid = (r.stdout or "").strip().splitlines()
+            return sid[0] if sid and sid[0].isdigit() else ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def own_sessions(self):
+        """The session numbers of Pi Pilot's open connections to this server."""
+        return {s.sid for s in self.pool if s.sid and s.conn is not None and not s.conn.is_closed()}
 
     async def _acquire(self, long=False, wait=0.0):
         # Prefer an open connection with spare channels; open another only when needed. Long-running streams
