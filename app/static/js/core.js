@@ -232,7 +232,8 @@ function pick(btn, items, value, onChange, opts = {}) {
     menuFrom = btn; btn.classList.add("open");
     const s = $(".menusearch", menu);
     if (s) { s.focus(); s.oninput = () => { $(".mlist", menu).innerHTML = list(s.value.trim().toLowerCase()); }; s.onclick = ev => ev.stopPropagation(); }
-    $(".chosen", menu)?.scrollIntoView({ block: "center" });
+    const ch = $(".chosen", menu), ml = ch?.closest(".mlist") || menu;
+    if (ch) ml.scrollTop += ch.getBoundingClientRect().top - ml.getBoundingClientRect().top - (ml.clientHeight - ch.offsetHeight) / 2;
   };
   return { get value() { return value; } };
 }

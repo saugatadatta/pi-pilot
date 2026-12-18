@@ -329,12 +329,23 @@ async function refreshServers() {
   $("#cntServers").textContent = SERVERS.length;
 }
 
+// the page never scrolls (each part has its own scroll box); undo any stray scroll so the top bar can't get stuck off screen
+addEventListener("scroll", () => { if (scrollX || scrollY) scrollTo(0, 0); }, { passive: true });
+
 // ===================== App Settings =====================
 function goSec(id) {
   try { sessionStorage.setItem("pp-sec", id); } catch { /* private */ }
   $$("#setnav button").forEach(x => x.classList.toggle("on", x.dataset.sec === id));
   const sec = document.getElementById(id);
-  sec?.scrollIntoView({ behavior: "smooth", block: "start" });
+  // scroll only the settings list and the section strip: scrollIntoView would also move the page itself,
+  // which can't be scrolled back by hand and pushed the top bar off screen on phones
+  const box = sec?.closest(".setbody");
+  if (box) box.scrollTo({ top: box.scrollTop + sec.getBoundingClientRect().top - box.getBoundingClientRect().top, behavior: "smooth" });
+  const nav = $("#setnav"), nb = $(`#setnav [data-sec="${id}"]`);
+  if (nb && nav.scrollWidth > nav.clientWidth + 1) {
+    const x = nav.scrollLeft + nb.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - nb.offsetWidth) / 2;
+    nav.scrollTo({ left: Math.max(0, x), behavior: "smooth" });
+  }
   // the picked section's title lights up, so it's clear which one it is even when the page can't scroll to it
   $$(".panel.sec-on").forEach(x => { if (x !== sec) x.classList.toggle("sec-on", false); });
   if (sec) { sec.classList.toggle("sec-flash", false); void sec.offsetWidth; sec.classList.add("sec-on", "sec-flash"); }
@@ -726,7 +737,7 @@ async function runAdd(save) {
   $("#addErr").hidden = true;
   if (!b.host.trim() || !b.user.trim()) { $("#addErr").textContent = "Enter the address and the user name."; $("#addErr").hidden = false; return; }
   setBusy(true); ADD.ran = true;
-  if (innerWidth < 980) requestAnimationFrame(() => $("#testBox").scrollIntoView({ block: "nearest", behavior: "smooth" })); $("#testTitle").textContent = save ? (b.sid ? "Saving" : "Adding") : "Connection Test"; $("#testState").textContent = save ? (b.sid ? "Saving…" : "Adding…") : "Testing…"; drawSteps(b, {});
+  if (innerWidth < 980) requestAnimationFrame(() => { const t = $("#testBox"), c = t.closest(".addsrv"); if (c) c.scrollTo({ top: c.scrollTop + t.getBoundingClientRect().bottom - c.getBoundingClientRect().bottom + 8, behavior: "smooth" }); }); $("#testTitle").textContent = save ? (b.sid ? "Saving" : "Adding") : "Connection Test"; $("#testState").textContent = save ? (b.sid ? "Saving…" : "Adding…") : "Testing…"; drawSteps(b, {});
   let job;
   try { job = (await api(save ? "/api/app/servers" : "/api/app/servers/test", b)).job; }
   catch (e) { setBusy(false); $("#testState").textContent = "Didn't work"; if (e.message !== "Cancelled: no code entered") { $("#addErr").textContent = e.message; $("#addErr").hidden = false; } return; }

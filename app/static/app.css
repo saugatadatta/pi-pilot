@@ -1557,3 +1557,14 @@ thead th.cedge, .cdrag thead th.cedge { background-image: linear-gradient(var(--
 .select.open .ico:last-child { transform: rotate(180deg); }
 .cp-ehead .btn.icon:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: #fff; }
 .cp-ehead .btn.icon:hover:not(:disabled) .ico { color: #fff; }
+
+/* Processes on phones and tablets: the table always fits the screen; long names end in "…" instead of pushing columns off the edge */
+@media (max-width: 1100px) {
+  #procTable { width: 100%; }
+  #procTable td.n { min-width: 0; }
+  #procTable td:first-child, #procTable th:first-child { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #procTable td[colspan] { max-width: none; white-space: normal; }
+}
+@media (max-width: 860px) {
+  #procTable th:nth-child(3), #procTable td:nth-child(3) { display: none; }
+}
