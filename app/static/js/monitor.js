@@ -230,7 +230,7 @@ function renderPerfList() {
   const s = LIVE.last; if (!s) { $("#perfList").innerHTML = `<p class="empty">Waiting for the first reading…</p>`; return; }
   const defs = shownDefs(s);
   $("#perfList").innerHTML = defs.map(d => `<button class="pitem ${d.id === perfSel ? "on" : ""}" data-p="${d.id}" style="--ic: var(${d.color})"><svg data-mini="${d.id}"></svg><span><b>${esc(ptitle(d))}</b><span class="pv">${d.big(s)[0]}<small>${d.big(s)[1]}</small></span><small>${esc(d.sub(s))}</small></span></button>`).join("");
-  defs.forEach(d => drawSvg($(`svg[data-mini="${d.id}"]`), [[series(d.line), d.color]], d.max(s), { min: typeof d.min === "function" ? d.min(s) : d.min, grid: false, head: false, n: N }));
+  defs.forEach(d => drawSvg($(`svg[data-mini="${d.id}"]`), [[series(d.line), d.color]], d.max(s), { min: typeof d.min === "function" ? d.min(s) : d.min, grid: false, head: false, hover: false, n: N }));
 }
 $("#perfList").addEventListener("click", e => { const b = e.target.closest(".pitem"); if (b) { perfSel = b.dataset.p; remember("perf", perfSel); renderPerf(); } });
 const stat = (label, val, unit = "", id = "") => `<div><span>${label}</span><b>${id ? `<span id="${id}">${val}</span>` : val}${unit ? `<small>${unit}</small>` : ""}</b></div>`;
@@ -355,21 +355,21 @@ async function renderDriveLedger() {
 }
 function drawPerf() {
   const g = $("#gMain"), s = LIVE.last; if (!s) return;
-  if (perfSel === "cpu") { if (cpuMode === "overall") drawSvg(g, [[series(x => x.cpu), "--c-cpu"]], 100, { n: N }); else (s.cores || []).forEach((_, i) => { drawSvg($("#gCore" + i), [[series(x => x.cores?.[i]), "--c-cpu"]], 100, { n: N }); const e = $("#coreV" + i); if (e) e.textContent = (s.cores[i] ?? 0).toFixed(0) + "%"; }); }
-  else if (perfSel === "mem") drawSvg(g, [[series(memUsed), "--c-mem"]], s.mem.total / 1024, { n: N });
+  if (perfSel === "cpu") { if (cpuMode === "overall") drawSvg(g, [[series(x => x.cpu), "--c-cpu"]], 100, { n: N, names: ["CPU"], fmt: v => v.toFixed(0) + " %" }); else (s.cores || []).forEach((_, i) => { drawSvg($("#gCore" + i), [[series(x => x.cores?.[i]), "--c-cpu"]], 100, { n: N, names: [`Core ${i}`], fmt: v => v.toFixed(0) + " %" }); const e = $("#coreV" + i); if (e) e.textContent = (s.cores[i] ?? 0).toFixed(0) + "%"; }); }
+  else if (perfSel === "mem") drawSvg(g, [[series(memUsed), "--c-mem"]], s.mem.total / 1024, { n: N, names: ["In Use"], fmt: v => v.toFixed(2) + " GB" });
   else if (perfSel === "disk") {
-    drawSvg(g, [[series(x => x.disk?.busy), "--c-disk"]], 100, { n: N });
+    drawSvg(g, [[series(x => x.disk?.busy), "--c-disk"]], 100, { n: N, names: ["Active"], fmt: v => v.toFixed(0) + " %" });
     const r = series(x => (x.disk?.r || 0) / 1048576), w = series(x => (x.disk?.w || 0) / 1048576), mx = Math.max(1, ...r, ...w) * 1.15;
-    drawSvg($("#gXfer"), [[r, "--c-read", false], [w, "--c-disk"]], mx, { n: N }); const e = $("#xferMax"); if (e) e.textContent = mx.toFixed(1) + " MB/s";
+    drawSvg($("#gXfer"), [[r, "--c-read", false], [w, "--c-disk"]], mx, { n: N, names: ["Read", "Write"], fmt: v => v.toFixed(2) + " MB/s" }); const e = $("#xferMax"); if (e) e.textContent = mx.toFixed(1) + " MB/s";
   } else if (perfSel === "net") {
     const rx = series(x => (x.net?.rx || 0) * 8 / 1e6), tx = series(x => (x.net?.tx || 0) * 8 / 1e6), mx = Math.max(1, ...rx, ...tx) * 1.15;
-    drawSvg(g, [[rx, "--c-net"], [tx, "--c-read", false]], mx, { n: N }); const e = $("#netMax"); if (e) e.textContent = mx.toFixed(1) + " Mbit/s";
+    drawSvg(g, [[rx, "--c-net"], [tx, "--c-read", false]], mx, { n: N, names: ["Receive", "Send"], fmt: v => v.toFixed(2) + " Mbit/s" }); const e = $("#netMax"); if (e) e.textContent = mx.toFixed(1) + " Mbit/s";
   } else if (g) {
-    drawSvg(g, [[series(x => x.temp), "--c-temp"]], 90, { min: 30, limit: 80, n: N });
+    drawSvg(g, [[series(x => x.temp), "--c-temp"]], 90, { min: 30, limit: 80, n: N, names: ["Temperature"], fmt: v => v.toFixed(1) + " °C" });
     const gv = $("#gVolt");
     if (gv) {
       const vin = s.vin != null, d = series(x => vin ? x.vin : x.volt);
-      drawSvg(gv, [[d, "--c-power"]], vin ? 5.4 : 1.1, vin ? { min: 4.6, limit: 4.63, limitText: "Under-Voltage Below 4.63 V", n: N } : { min: 0.7, n: N });
+      drawSvg(gv, [[d, "--c-power"]], vin ? 5.4 : 1.1, vin ? { min: 4.6, limit: 4.63, limitText: "Under-Voltage Below 4.63 V", n: N, names: ["Input"], fmt: v => v.toFixed(2) + " V" } : { min: 0.7, n: N, names: ["Core"], fmt: v => v.toFixed(3) + " V" });
       const ok = d.filter(x => x != null), e1 = $("#sVlo"), e2 = $("#sVhi");
       if (ok.length && e1 && e2) { e1.textContent = Math.min(...ok).toFixed(vin ? 2 : 3); e2.textContent = Math.max(...ok).toFixed(vin ? 2 : 3); }
     }
@@ -505,10 +505,10 @@ function ctMenu(name, btn, x, y) {
   const c = ctByName(name); if (!c) return;
   const run = c.state === "running", paused = c.state === "paused", self = name === "pi-pilot";
   const up = run || paused;   // a paused container can be stopped or restarted, not started
-  const html = `<button data-v="logs">Show Logs</button><button data-v="${up ? "stop" : "start"}" ${self && up ? "disabled" : ""}>${up ? "Stop…" : "Start"}</button><button data-v="restart" ${up ? "" : "disabled"}>Restart…</button><button data-v="shell" ${run ? "" : "disabled"}>Open Shell Inside</button><hr>${document.body.classList.contains("ro") ? "" : c.compose ? `<button data-v="compose">${stackBy(c) === "portainer" ? "View Compose…" : "Compose…"}<kbd>${esc(c.compose)}</kbd></button><hr>` : `<button disabled data-tip="Not started from a compose file or a Portainer stack, so there's no file to show. Use + Deploy to make it one.">Compose…<kbd>None</kbd></button><hr>`}
+  const html = `<button data-v="${up ? "stop" : "start"}" ${self && up ? "disabled" : ""}>${up ? "Stop…" : "Start"}</button><button data-v="restart" ${up ? "" : "disabled"}>Restart…</button><button data-v="shell" ${run ? "" : "disabled"}>Open Shell Inside</button><hr>${document.body.classList.contains("ro") ? "" : c.compose ? `<button data-v="compose">${stackBy(c) === "portainer" ? "View Compose…" : "Compose…"}<kbd>${esc(c.compose)}</kbd></button><hr>` : `<button disabled data-tip="Not started from a compose file or a Portainer stack, so there's no file to show. Use + Deploy to make it one.">Compose…<kbd>None</kbd></button><hr>`}
     <button data-v="${c.state === "paused" ? "unpause" : "pause"}" ${self || !(run || c.state === "paused") ? "disabled" : ""}>${c.state === "paused" ? "Resume" : "Pause"}</button><button data-v="pull">Pull Latest Image</button><button data-v="auto">Auto-Update…</button><button data-v="recreate">Recreate With Latest Image…</button><button data-v="policy">Restart Policy…</button><button data-v="inspect">Details</button><hr><button data-v="remove" class="danger" ${self ? "disabled" : ""}>Remove Container…</button>`;
   // Read Only: only what looks, nothing that changes (the server refuses those anyway)
-  const items = document.body.classList.contains("ro") ? '<button data-v="logs">Show Logs</button><button data-v="auto">Auto-Update…</button>' : html;
+  const items = document.body.classList.contains("ro") ? '<button data-v="auto">Auto-Update…</button>' : html;
   if (btn) menuAt(btn, items, v => ctAction(v, name)); else openMenu(items, x, y, v => ctAction(v, name));
 }
 $("#ckAll").onchange = e => { CT.list.forEach(c => e.target.checked ? CT.sel.add(c.name) : CT.sel.delete(c.name)); renderCts(); };
@@ -729,18 +729,30 @@ async function depHistory(name) {
   const pill = s => s === "ok" ? `<span class="st ok">Deployed</span>` : s === "failed" ? `<span class="st bad">Failed</span>` : `<span class="st warn">${esc(fmt.title(s))}</span>`;
   const rows = h.runs.map((r, i) => `<button type="button" class="dep-run ${i === 0 ? "on" : ""}" data-run="${esc(r.id)}"><b>${esc(r.title)}</b>${pill(r.state)}<small>${fmt.when(r.started)} · ${fmt.dur(r.ended - r.started)}</small></button>`).join("");
   dlg({ title: `Deploy History · ${name}`, ok: "", cancel: "Close", wide: true,
-    html: h.runs.length ? `<div class="dep-hist"><div class="dep-runs">${rows}</div><div class="dep-logbox"><div class="dep-loghead"><span id="depLogTitle"></span><button type="button" class="iconbtn" id="depCopy" data-tip="Copy this log">${ico("file")}</button></div><pre class="dep-log" id="depLog"></pre></div></div>`
+    html: h.runs.length ? `<div class="dep-hist"><div class="dep-runs">${rows}</div><div class="dep-logbox"><div class="dep-loghead"><span id="depLogTitle"></span><div class="tabs dep-tabs" id="depTabs"><button type="button" data-dt="log" class="on">Log</button><button type="button" data-dt="yml">Compose File</button></div><button type="button" class="iconbtn" id="depCopy" data-tip="Copy what is shown">${ico("file")}</button></div><pre class="dep-log" id="depLog"></pre></div></div>`
       : `<p>No deploys from Pi Pilot are recorded for ${esc(name)} yet. Each deploy or redeploy made here keeps its full log, the last 20 per deployment.</p>` });
   if (!h.runs.length) return;
+  let cur = null, view = "log";
+  const paint = () => {
+    $$("#depTabs [data-dt]").forEach(b => b.classList.toggle("on", b.dataset.dt === view));
+    const yb = $('#depTabs [data-dt="yml"]'); yb.disabled = !cur?.yml;
+    yb.dataset.tip = cur?.yml ? "The compose file this deploy used (.env values are never kept)" : "Not kept for this run: only deploys made after this update keep their compose file";
+    const log = $("#depLog"); log.classList.toggle("yml", view === "yml");
+    log.textContent = !cur ? "" : view === "yml" ? cur.yml : (cur.lines || []).join("\n");
+    log.scrollTop = view === "yml" ? 0 : 1e9;
+    $("#depCopy").dataset.tip = view === "yml" ? "Copy the compose file" : "Copy this log";
+  };
   const show = async id => {
     document.querySelectorAll("#dBody .dep-run").forEach(b => b.classList.toggle("on", b.dataset.run === id));
     try {
-      const r = await api(`/api/compose/history/log?${depQ(name)}&id=${encodeURIComponent(id)}`);
-      $("#depLogTitle").textContent = `${r.title} · ${fmt.when(r.started)}${r.error ? " · " + r.error : ""}`;
-      $("#depLog").textContent = (r.lines || []).join("\n"); $("#depLog").scrollTop = 1e9;
-    } catch (e) { $("#depLog").textContent = e.message; }
+      cur = await api(`/api/compose/history/log?${depQ(name)}&id=${encodeURIComponent(id)}`);
+      $("#depLogTitle").textContent = `${cur.title} · ${fmt.when(cur.started)}${cur.error ? " · " + cur.error : ""}`;
+      if (view === "yml" && !cur.yml) view = "log";
+      paint();
+    } catch (e) { cur = null; $("#depLog").textContent = e.message; }
   };
-  $("#dBody .dep-runs").onclick = e => { const b = e.target.closest("[data-run]"); if (b) show(b.dataset.run); };
-  $("#depCopy").onclick = () => copyText($("#depLog").textContent).then(ok => toast(ok ? "Log copied" : "Couldn't copy", ok ? "ok" : "warn"));
+  $("#depTabs").onclick = e => { const b = e.target.closest("[data-dt]"); if (!b || b.disabled) return; e.stopPropagation(); view = b.dataset.dt; paint(); };
+  $("#dBody .dep-runs").onclick = e => { const b = e.target.closest("[data-run]"); if (b) { e.stopPropagation(); show(b.dataset.run); } };
+  $("#depCopy").onclick = () => copyText($("#depLog").textContent).then(ok => toast(ok ? (view === "yml" ? "Compose file copied" : "Log copied") : "Couldn't copy", ok ? "ok" : "warn"));
   show(h.runs[0].id);
 }

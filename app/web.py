@@ -19,7 +19,8 @@ SEC_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
                                "img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'",
-    "Cache-Control": "no-store",
+    # no-transform: proxies such as Cloudflare must not add their own scripts (the CSP above would block them anyway)
+    "Cache-Control": "no-store, no-transform",
 }
 PAGES = {"/": "/shell.html", "": "/shell.html", "/app": "/index.html", "/login": "/login.html",
          "/index.html": "/404", "/shell.html": "/404", "/login.html": "/404"}
@@ -213,7 +214,7 @@ class App:
         if isinstance(res, Response) and getattr(req, "redact", None) is not None and res.ctype.startswith("application/json"):
             res.body = redact(res.body.decode("utf-8", "replace"), req.redact).encode()
         if isinstance(res, SSE):
-            head = ["HTTP/1.1 200 OK", "Content-Type: text/event-stream; charset=utf-8", "Cache-Control: no-store",
+            head = ["HTTP/1.1 200 OK", "Content-Type: text/event-stream; charset=utf-8", "Cache-Control: no-store, no-transform",
                     "Connection: keep-alive", "X-Accel-Buffering: no"]
             writer.write(("\r\n".join(head + [f"{k}: {v}" for k, v in SEC_HEADERS.items() if k != "Cache-Control"]) + "\r\n\r\n").encode())
             await writer.drain()

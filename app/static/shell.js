@@ -11,6 +11,8 @@ let ME = {}, SERVERS = [], SETTINGS = {}, SEC = {}, USERS = [], TABS = [], ACTIV
 const FRAMES = {};
 
 // ===================== API =====================
+// Not Pi Pilot's answer: a tunnel or proxy in between (e.g. Cloudflare while its container restarts) sent its own page
+const gateErr = s => `Lost the connection to Pi Pilot for a moment: something in between answered instead (${s}). If you just updated or restarted the tunnel container, wait a few seconds and reload.`;
 async function api(path, body, retried) {
   const opt = { method: body === undefined ? "GET" : "POST", credentials: "same-origin", headers: { "X-PiPilot": "1" } };
   if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
@@ -18,7 +20,7 @@ async function api(path, body, retried) {
   try { r = await fetch(path, opt); } catch { throw new Error("Can't reach Pi Pilot. Check the network."); }
   let d = {};
   const t = await r.text();
-  try { d = t ? JSON.parse(t) : {}; } catch { d = { error: t.slice(0, 200) }; }
+  try { d = t ? JSON.parse(t) : {}; } catch { d = { error: gateErr(r.status) }; }
   if (r.status === 401) {
     if (d.need_code && !retried) { if (await askCode()) return api(path, body, true); throw new Error("Cancelled: no code entered"); }
     location.href = "/login"; throw new Error("Signed out");

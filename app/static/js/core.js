@@ -71,6 +71,8 @@ function sUrl(path) {
   return path + (path.includes("?") ? "&" : "?") + "s=" + encodeURIComponent(SID);
 }
 function toLogin() { (FRAMED ? window.top : window).location.href = "/login"; }
+// Not Pi Pilot's answer: a tunnel or proxy in between (e.g. Cloudflare while its container restarts) sent its own page
+const gateErr = s => `Lost the connection to Pi Pilot for a moment: something in between answered instead (${s}). If you just updated or restarted the tunnel container, wait a few seconds and reload.`;
 async function api(path, body, method, retried) {
   const opt = { method: method || (body === undefined ? "GET" : "POST"), credentials: "same-origin", headers: { "X-PiPilot": "1" } };
   if (opt.method !== "GET") { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body ?? {}); }
@@ -78,7 +80,7 @@ async function api(path, body, method, retried) {
   try { r = await fetch(sUrl(path), opt); } catch (e) { throw new Error("Can't reach Pi Pilot. Check the network."); }
   let data = null;
   const txt = await r.text();
-  try { data = txt ? JSON.parse(txt) : {}; } catch { data = { error: txt.slice(0, 200) }; }
+  try { data = txt ? JSON.parse(txt) : {}; } catch { data = { error: gateErr(r.status) }; }
   if (r.status === 401) {
     // the riskiest changes ask for a fresh code from the authenticator app, then go ahead
     if (data.need_code && !retried) { if (await askCode()) return api(path, body, method, true); const e = new Error("Cancelled: no code entered"); e.status = 401; throw e; }
@@ -358,7 +360,47 @@ function drawSvg(svg, lines, max, opts = {}) {
     if (opts.head !== false) s += `<rect x="${w - 6}" y="${Y(last(data) ?? 0) - 3}" width="6" height="6" fill="${css(c)}"/>`;
   });
   svg.innerHTML = s;
+  // remembered for the hover line: which values sit where
+  svg._pp = opts.hover === false ? null : { w, h, n: opts.n || Math.max(1, ...lines.map(l => l[0].length)), Y, lines,
+    names: opts.names || [], fmt: opts.fmt || (v => (+v).toFixed(1)) };
+  if (svg._pp && HOVER.f != null) hoverPaint(svg);
 }
+
+// ----- hover: one moment across every graph on the screen -----
+// Pointing at a graph picks a moment; every graph on the same screen shows a line there with its values.
+const HOVER = { f: null };
+function hoverPaint(svg) {
+  svg.querySelector(".hov")?.remove();
+  const g = svg._pp; if (!g || HOVER.f == null) return;
+  const { w, h, n, Y, lines, names, fmt } = g;
+  const slot = Math.round(HOVER.f * (n - 1)), x = slot / Math.max(1, n - 1) * w;
+  const rows = []; let dots = "";
+  lines.forEach(([data, c], k) => {
+    const v = data[slot - (n - data.length)]; if (v == null) return;
+    dots += `<rect class="hdot" x="${(x - 3.5).toFixed(1)}" y="${(Y(v) - 3.5).toFixed(1)}" width="7" height="7" fill="${css(c)}"/>`;
+    rows.push([names[k] || "", fmt(v), c]);
+  });
+  const secs = (n - 1 - slot) * (LIVE.rate || 1), when = secs ? `${secs} s ago` : "Now";
+  const texts = [when, ...rows.map(r => `${r[0]}${r[0] ? " " : ""}${r[1]}`)];
+  const bw = Math.max(...texts.map(t => t.length)) * 7 + (rows.length ? 30 : 16), bh = texts.length * 17 + 8;
+  const bx = x + 10 + bw > w ? x - 10 - bw : x + 10, by = 6;
+  let box = `<rect class="hbox" x="${bx.toFixed(1)}" y="${by}" width="${bw}" height="${bh}"/><text class="htime" x="${(bx + 8).toFixed(1)}" y="${by + 16}">${esc(when)}</text>`;
+  rows.forEach((r, i) => {
+    const ty = by + 16 + (i + 1) * 17;
+    box += `<rect x="${(bx + 8).toFixed(1)}" y="${ty - 9}" width="8" height="8" fill="${css(r[2])}"/><text class="hval" x="${(bx + 22).toFixed(1)}" y="${ty}">${esc(texts[i + 1])}</text>`;
+  });
+  svg.insertAdjacentHTML("beforeend", `<g class="hov"><line class="hline" x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="0" y2="${h}"/>${dots}${box}</g>`);
+}
+function hoverAll() { $$(".view.on svg, #term svg").forEach(s => { if (s._pp) hoverPaint(s); }); }
+document.addEventListener("pointermove", e => {
+  const svg = e.target.closest?.("svg");
+  if (svg && svg._pp) {
+    const r = svg.getBoundingClientRect();
+    HOVER.f = Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1)));
+    hoverAll();
+  } else if (HOVER.f != null) { HOVER.f = null; hoverAll(); }
+});
+document.addEventListener("pointerleave", () => { if (HOVER.f != null) { HOVER.f = null; hoverAll(); } });
 function spark(data, max, color = "--c-cpu") {
   data = data.length ? data : [0];
   const w = 300, h = 60, pts = data.map((v, i) => `${(i / Math.max(1, data.length - 1) * w).toFixed(1)},${(h - 2 - Math.min(v, max) / max * (h - 6)).toFixed(1)}`).join(" ");

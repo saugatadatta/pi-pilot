@@ -65,7 +65,8 @@ function auBtn(c) {
 }
 function auCount() {
   const n = (CT.list || []).filter(c => auSet(c.name).mode !== "off").length;
-  const el = $("#auCount"); if (el) { el.textContent = AU.on ? `${n} On` : "Paused"; el.classList.toggle("off", !AU.on || !n); }
+  const el = $("#auCount"); if (el) { el.textContent = AU.on ? n : "Off"; el.classList.toggle("off", !AU.on || !n); }
+  const b = $("#btnAuto"); if (b) b.dataset.tip = AU.on ? `Auto-Update: ${n ? `on for ${n} container${n === 1 ? "" : "s"}` : "on, no containers picked yet"}. Click to set it up.` : "Auto-Update is paused for this server. Click to set it up.";
 }
 function auLower(c) {
   const s = auSet(c.name), h = AU.hist.filter(x => x.ct === c.name || x.ct === "*").slice(0, 8);

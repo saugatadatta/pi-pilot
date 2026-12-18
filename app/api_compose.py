@@ -79,10 +79,12 @@ def _hkey(name):
     return f"deploys-{name}"
 
 
-def save_history(job, name, state, error=None, extra=None):
+def save_history(job, name, state, error=None, extra=None, yml=None):
     lines = list(job.lines[-HIST_LINES:]) + ([extra] if extra else [])
+    # the compose file this run used is kept with it (never the .env values), only readable by admins
     rec = {"id": job.id, "title": job.title, "state": state, "error": error, "started": job.started,
-           "ended": time.time(), "mode": (job.meta or {}).get("mode"), "lines": lines}
+           "ended": time.time(), "mode": (job.meta or {}).get("mode"), "lines": lines,
+           "yml": yml if isinstance(yml, str) and len(yml) <= 200_000 else None}
     try:
         h = [x for x in (store.get(_hkey(name)) or []) if x.get("id") != job.id]
         h.insert(0, rec)
@@ -95,12 +97,12 @@ async def deploy_saved(job, name, yml, env, p, opts):
     try:
         res = await do_deploy(job, name, yml, env, p, opts)
     except asyncio.CancelledError:
-        save_history(job, name, "cancelled", "Cancelled")
+        save_history(job, name, "cancelled", "Cancelled", yml=yml)
         raise
     except Exception as e:  # noqa: BLE001
-        save_history(job, name, "failed", str(e), f"Error: {e}")
+        save_history(job, name, "failed", str(e), f"Error: {e}", yml=yml)
         raise
-    save_history(job, name, "ok")
+    save_history(job, name, "ok", yml=yml)
     return res
 
 
@@ -618,7 +620,7 @@ def register(app):
         if not NAME_RX.match(name):
             raise HTTPError(400, "Unknown deployment")
         h = store.get(_hkey(name)) or []
-        return json_response({"name": name, "runs": [{k: v for k, v in x.items() if k != "lines"} | {"lines_n": len(x.get("lines") or [])} for x in h]})
+        return json_response({"name": name, "runs": [{k: v for k, v in x.items() if k not in ("lines", "yml")} | {"lines_n": len(x.get("lines") or [])} for x in h]})
 
     @app.route("GET", "/api/compose/history/log")
     async def history_log(req):

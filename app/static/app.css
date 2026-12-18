@@ -184,6 +184,9 @@ td.wrap { white-space: normal; min-width: 160px; }
 .ph { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; min-height: 46px; padding: 8px 24px; border-bottom: 1px solid var(--rowline); background: var(--raised); }
 .ph h3 { margin: 0; font: 650 14px/1.2 var(--display); }
 .ph .aside { color: var(--muted); font-size: 12.5px; }
+.ph .ph-left { justify-content: flex-start; }
+.ph .ph-left:empty { display: none; }
+.btn.au-btn { gap: 0; padding: 0 8px; }
 .pb { padding: 14px 24px 16px; }
 .pb.tight { padding: 2px 24px 6px; }
 .split.w21 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
@@ -968,7 +971,7 @@ body.ro .nav[data-view="users"], body.ro .nav[data-view="backup"], body.ro #logE
 /* ===================== automatic updates ===================== */
 .btn.au-btn { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); font-weight: 600; }
 .btn.au-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 16%, transparent); }
-.btn.au-btn .c { margin-left: 6px; padding: 1px 6px; background: var(--accent); color: #fff; font: 600 11px/1.4 var(--num); }
+.btn.au-btn .c { margin-left: 5px; padding: 1px 6px; min-width: 18px; text-align: center; background: var(--accent); color: #fff; font: 600 11px/1.4 var(--num); }
 .btn.au-btn .c.off { background: var(--faint); }
 .btn.au-btn .c:empty { display: none; }
 .iconbtn.au-rowbtn.on { color: #fff; background: var(--accent); border-color: var(--accent); }
@@ -1190,13 +1193,10 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
 .ptag[data-tip] { text-decoration: none; }
 .cp-filter { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
 .cp-filter .ptag { margin: 0; }
-.cp-filter button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 2px; display: grid; }
-.cp-filter button svg { width: 14px; height: 14px; }
+.cp-filter > button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 2px; display: grid; }
+.cp-filter > button svg { width: 14px; height: 14px; }
 .cp-filter .dep-bar { display: inline-flex; gap: 4px; margin-left: 6px; padding-left: 10px; border-left: 1px solid var(--border); }
-.cp-filter .dep-bar .iconbtn.nbtn { width: 28px; height: 28px; padding: 0; display: inline-grid; color: var(--text); border: 1px solid var(--border-2); background: var(--raised); }
-.cp-filter .dep-bar .iconbtn.nbtn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
-.cp-filter .dep-bar .iconbtn.dep-del:not(:disabled) { color: var(--bad); }
-.cp-filter .dep-bar .iconbtn.dep-del:hover:not(:disabled) { border-color: var(--bad); }
+.cp-filter .dep-bar .iconbtn.nbtn { width: 28px; height: 28px; padding: 0; display: inline-grid; }
 .cp-filter .dep-bar .iconbtn:disabled { opacity: .35; }
 .cp-filter .dep-bar .iconbtn.busy .ico { animation: spin 1s linear infinite; }
 .menu button[disabled] { opacity: .45; }
@@ -1443,3 +1443,57 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
 .dep-note { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0 0; padding: 8px 10px; font-size: 12.5px; line-height: 1.45;
   background: color-mix(in srgb, var(--warn) 10%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
 .dep-note .ico { width: 14px; height: 14px; flex: none; margin-top: 2px; color: var(--warn); }
+
+/* ===================== button colours =====================
+   Every button has a coloured outline, and its colour says what it does: blue for everyday actions, green to start,
+   amber to restart, red to stop, delete or remove, pink for Auto-Update. The main action of a screen or window stays
+   filled. Tabs, drop-downs and menu rows are controls, not buttons, and keep their own look. */
+/* icon buttons: plain grey outline, no fill, a bright bold icon coloured by what it does; text buttons keep their own look */
+:root { --ic-blue: #0284c7; --ic-red: #dc2626; --ic-green: #059669; --ic-amber: #d97706; --ic-pink: var(--accent); }
+:root[data-theme="dark"] { --ic-blue: #38bdf8; --ic-red: #f87171; --ic-green: #34d399; --ic-amber: #fbbf24; }
+.iconbtn, .bell, .hamb { --bc: var(--ic-blue); }
+.iconbtn:not(.au-rowbtn.on), .bell, .hamb { color: var(--bc); border: 1px solid var(--border-2); background: transparent; }
+.iconbtn:hover:not(:disabled), .bell:hover, .hamb:hover { color: var(--bc); border-color: color-mix(in srgb, var(--bc) 60%, var(--border-2)); background: var(--hover); }
+.iconbtn:active:not(:disabled) { background: color-mix(in srgb, var(--bc) 10%, transparent); }
+.iconbtn.danger, [data-act="stop"], [data-bulk="stop"], [data-dep="stop"], .iconbtn.dep-del, #btnPrune { --bc: var(--ic-red); }
+[data-act="start"], [data-bulk="start"], [data-dep="start"], #btnPull, #termBtn { --bc: var(--ic-green); }
+[data-act="restart"], [data-bulk="restart"], [data-dep="restart"], [data-bulk="pause"], #themeBtn { --bc: var(--ic-amber); }
+.iconbtn.au-btn, .iconbtn.au-rowbtn, .bell:not(#termBtn):not(#themeBtn) { --bc: var(--ic-pink); }
+.btn.au-btn { color: var(--ic-pink); }
+.iconbtn .ico, .bell .ico, .hamb .ico, .term-btns .ico { stroke-width: 2.6; }
+.btn.au-btn { font-weight: 600; }
+
+/* hover line on graphs: one moment, shown on every graph of the screen */
+svg .hov { pointer-events: none; }
+svg .hov .hline { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 3 3; }
+svg .hov .hdot { stroke: var(--panel-solid); stroke-width: 1.5; }
+svg .hov .hbox { fill: var(--tip-bg); opacity: .94; }
+svg .hov text { font: 600 12px var(--num); fill: var(--tip-text); }
+svg .hov .htime { font-weight: 500; opacity: .75; }
+
+/* resizable columns (tcols.js): fixed widths once a column has been sized; long text ends in … */
+table.tcw { table-layout: fixed; }
+table.tcw th, table.tcw td { overflow: hidden; text-overflow: ellipsis; }
+thead th.cedge, .cdrag, .cdrag * { cursor: col-resize !important; }
+.cdrag { user-select: none; }
+.menu.tcmenu { min-width: 170px; z-index: 90; }
+
+/* top bar and terminal buttons join the coloured outlines */
+/* the terminal sits on its own dark colours: outlined boxes with a gap, lighter shades so they read on black */
+.term-btns { align-items: center; gap: 5px; padding: 0 8px; }
+.term-btns button { --bc: #38bdf8; width: 28px; height: 28px; color: var(--bc); border: 1px solid var(--tline); background: transparent; }
+.term-btns button:hover { color: var(--bc); border-color: color-mix(in srgb, var(--bc) 60%, transparent); background: rgba(255, 255, 255, .06); }
+.term-btns button.closex { --bc: #f87171; }
+.term-btns button.closex:hover { background: var(--bad); border-color: var(--bad); color: #fff; }
+
+/* a short divider between headings marks each column's edge (drag it to resize) */
+thead th { background-clip: padding-box; }
+thead th:not(:last-child) { background-image: linear-gradient(var(--border-2), var(--border-2)); background-size: 1px 16px; background-position: right center; background-repeat: no-repeat; }
+thead th.cedge, .cdrag thead th.cedge { background-image: linear-gradient(var(--accent), var(--accent)); background-size: 2px 100%; box-shadow: none; }
+@media (max-width: 700px) { thead th:not(:last-child) { background-image: none; } }
+
+/* Deploy History: switch between the run's log and the compose file it used */
+.dep-loghead .dep-tabs { flex: none; margin-left: auto; }
+.dep-loghead .dep-tabs button { padding: 3px 10px; font-size: 12px; }
+.dep-loghead .dep-tabs button:disabled { opacity: .45; cursor: default; }
+.dep-log.yml { color: var(--text); }
