@@ -4,7 +4,10 @@ const PROTECTED = { ssh: "Pi Pilot connects through SSH", NetworkManager: "Keeps
 const STATE = { R: "Running", S: "Sleeping", D: "Waiting On Disk", Z: "Zombie", T: "Stopped", t: "Stopped", I: "Idle", X: "Ended" };
 
 // Splits a log line into time and text, and spots warnings.
+// Colour and cursor codes some programs write (Portainer, n8n…): drop them, keep the text
+const ANSI = /[\u001b\u009b\ufffd]\[[0-9;?]*[A-Za-z]/g;
 function logLine(raw) {
+  raw = raw.replace(ANSI, "");
   let t = "", m = raw;
   const x = raw.match(/^(\d{4}-\d\d-\d\dT(\d\d:\d\d:\d\d)\S*)\s+(.*)$/);
   if (x) { const d = new Date(x[1]); t = isNaN(d) ? x[2] : fmt.hms(d / 1000); m = x[3]; }
@@ -15,7 +18,7 @@ function logLine(raw) {
   return `<div><span class="t">${esc(t)}</span><span class="${lvl}">${esc(m)}</span></div>`;
 }
 function appendLog(el, raw, filter, max = 1500) {
-  if (filter && !raw.toLowerCase().includes(filter)) return;
+  if (filter && !raw.replace(ANSI, "").toLowerCase().includes(filter)) return;
   const stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
   el.insertAdjacentHTML("beforeend", logLine(raw));
   while (el.childElementCount > max) el.firstElementChild.remove();
@@ -492,6 +495,26 @@ async function ctAction(a, name) {
       await api(`/api/containers/${encodeURIComponent(name)}/policy`, { policy: v }); toast(`${name}: ${POLICY[v]}`, "ok"); loadCts();
     });
   }
+  if (a === "remove" && c.stack_pp && c.compose) {
+    // Part of a deployment made in Pi Pilot: the whole deployment is what should go, so say so, and make removing
+    // just this one a deliberate choice (type its name). Nothing brings it back by itself.
+    const dep = c.compose;
+    const p = dlg({ title: `Remove ${name}?`, html: `<div class="au-note warn" style="margin-top:0">${ico("alert")}<div><b>${esc(name)} is part of the deployment ${esc(dep)}, made in Pi Pilot.</b>
+        <p style="margin:6px 0 0">Removing only this container leaves the rest of ${esc(dep)} in place: its other containers, networks, volumes and compose file. Nothing recreates it by itself; it stays gone until ${esc(dep)} is deployed again.</p></div></div>
+      <p style="margin:16px 0 8px">To take the whole deployment away, use <b>Delete Deployment</b> instead.</p>
+      <p style="margin:0 0 16px"><button class="btn sm" id="rmWhole">${ico("trash")}Delete The Whole Deployment…</button></p>
+      <label class="field"><span>To remove only this container, type <b class="mono">${esc(name)}</b></span><input class="search plainin mono" id="rmType" autocomplete="off" spellcheck="false"></label>`,
+      ok: "Remove This Container", cls: "btn solid-danger", run: async () => {
+        if ($("#rmType").value.trim() !== name) throw new Error(`Type ${name} to remove it`);
+        await api(`/api/containers/${encodeURIComponent(name)}/remove`, {}); toast(`${name} removed`, "ok"); CT.sel.delete(name); loadCts();
+      } });
+    const ok = $("#dOk"), inp = $("#rmType");
+    ok.disabled = true;
+    inp.addEventListener("input", () => { ok.disabled = inp.value.trim() !== name; });
+    $("#rmWhole").addEventListener("click", () => depAction("delete", dep));
+    setTimeout(() => inp.focus(), 50);
+    return p;
+  }
   if (a === "remove") return dlg({ title: `Remove ${name}?`, html: `<p>Deletes the container. Its image and named volumes stay, so it can be created again from its compose file.</p>${c.compose ? `<ul><li>It belongs to compose project <b>${esc(c.compose)}</b>. Run <span class="mono">docker compose up -d</span> in its folder to bring it back.</li></ul>` : "<ul><li>It was not created with compose: you'd need its original run command to bring it back.</li></ul>"}<label class="ack"><input type="checkbox" class="ck" data-ack> I understand the container is deleted.</label>`, ok: "Remove", cls: "btn solid-danger", run: async () => { await api(`/api/containers/${encodeURIComponent(name)}/remove`, {}); toast(`${name} removed`, "ok"); CT.sel.delete(name); loadCts(); } });
 }
 $("#ctBody").addEventListener("click", e => {
@@ -701,6 +724,15 @@ function depButtons(name) {
     + `</span>`;
 }
 const depQ = n => `project=${encodeURIComponent(n)}`;
+// Volumes hold data, so each is the user's own choice: every one listed, every box unticked.
+function volPicker(made, borrowed) {
+  if (!made.length && !borrowed.length) return "";
+  const row = v => `<label class="ack dep-vol"><input type="checkbox" class="ck" data-delvol="${esc(v)}"> <span>Delete <b class="mono">${esc(v)}</b></span><em class="irrev">${ico("alert")}Can't Be Undone: Its Data Is Lost For Good</em></label>`;
+  return `<h5 class="dep-h">Volumes<span>${made.length + borrowed.length}</span></h5>`
+    + `<p class="dep-note">${ico("alert")}<span>Volumes are kept unless you tick them. The data in a deleted volume is lost.</span></p>`
+    + made.map(row).join("")
+    + (borrowed.length ? `<p class="muted dep-sub">Already on the server before this deployment, which only uses ${borrowed.length === 1 ? "it" : "them"}:</p>` + borrowed.map(row).join("") : "");
+}
 const depList = (t, a) => a.length ? `<h5 class="dep-h">${t}<span>${a.length}</span></h5><ul class="dep-list">${a.map(x => `<li class="mono">${esc(x)}</li>`).join("")}</ul>` : "";
 async function depAction(a, name) {
   if (a === "history") return depHistory(name);
@@ -715,10 +747,10 @@ async function depAction(a, name) {
     html: `<p>Stops and removes everything this deployment created. Pi Pilot's saved compose file for it goes too. Folders on the server (like <span class="mono">/data/${esc(name)}</span>) are never touched.</p>`
       + depList("Containers", names) + depList("Networks", d.networks)
       + Object.entries(d.shared_nets || {}).map(([n, u]) => `<p class="dep-note">${ico("alert")}<span><b class="mono">${esc(n)}</b> stays: ${esc(u.join(", "))} from another deployment still ${u.length === 1 ? "uses" : "use"} it. Docker removes a network only when nothing uses it.</span></p>`).join("")
-      + (d.volumes.length ? depList("Volumes", d.volumes) + `<label class="ack dep-vol"><input type="checkbox" class="ck" id="depVols"> Also delete these volumes. The data in them is lost.</label>` : "")
+      + volPicker(d.volumes, d.borrowed_volumes || [])
       + `<label class="ack"><input type="checkbox" class="ck" data-ack> I understand ${esc(name)} is deleted.</label>`,
     run: async body => {
-      const vols = !!body.querySelector("#depVols")?.checked;
+      const vols = [...body.querySelectorAll("[data-delvol]:checked")].map(x => x.dataset.delvol);
       const r = await api("/api/compose/stack/delete", { project: name, volumes: vols });
       toast(`${name} deleted${r.kept_volumes.length ? ` · ${r.kept_volumes.length} volume${r.kept_volumes.length === 1 ? "" : "s"} kept` : ""}${r.kept_dir ? ` · ${r.kept_dir} kept: it holds data` : ""}${Object.keys(r.kept_networks || {}).length ? ` · network ${Object.keys(r.kept_networks).join(", ")} kept: still in use` : ""}`, "ok");
       CT.sel.clear(); loadCts();

@@ -126,6 +126,7 @@ $("#gBody").addEventListener("keydown", e => { if (e.key === "Enter" && e.target
 function closeAll() {
   for (const [m, b] of [["#appMenu", "#appBtn"], ["#acctMenu", "#whoBtn"]]) { $(m).classList.remove("on"); $(b).classList.remove("on"); }
   $("#rowMenu").classList.remove("on"); $("#pickMenu").classList.remove("on");
+  if (pickFrom) pickFrom.classList.remove("open"); pickFrom = null;
 }
 function toggle(menuSel, btnSel) { const on = !$(menuSel).classList.contains("on"); closeAll(); $(menuSel).classList.toggle("on", on); $(btnSel).classList.toggle("on", on); return on; }
 function place(menu, btn, alignRight = true) {
@@ -142,13 +143,17 @@ function rowMenu(btn, items, onPick) {
 }
 $("#rowMenu").addEventListener("click", e => { const b = e.target.closest("button[data-k]"); if (!b || b.disabled) return; $("#rowMenu").classList.remove("on"); if (rowPick) rowPick(b.dataset.k); });
 let pickCb = null;
+let pickFrom = null;     // the drop-down button whose list is open, so clicking it again closes it
 function pick(btn, options, current, onPick) {
+  const again = pickFrom === btn && $("#pickMenu").classList.contains("on");
   closeAll();
+  if (again) return;
+  pickFrom = btn; btn.classList.add("open");
   const m = $("#pickMenu");
   m.innerHTML = options.map(([v, l]) => `<button data-v="${esc(v)}" class="${String(v) === String(current) ? "chosen" : ""}"><span>${esc(l)}</span></button>`).join("");
-  pickCb = onPick; m.classList.add("on"); m.style.minWidth = Math.max(200, btn.offsetWidth) + "px"; place(m, btn);
+  pickCb = onPick; m.style.minWidth = btn.offsetWidth + "px"; m.classList.add("on"); place(m, btn);
 }
-$("#pickMenu").addEventListener("click", e => { const b = e.target.closest("button[data-v]"); if (!b) return; $("#pickMenu").classList.remove("on"); if (pickCb) pickCb(b.dataset.v); });
+$("#pickMenu").addEventListener("click", e => { const b = e.target.closest("button[data-v]"); if (!b) return; const cb = pickCb; closeAll(); if (cb) cb(b.dataset.v); });
 
 $("#appBtn").addEventListener("click", e => { e.stopPropagation(); openLauncher(); });
 $("#whoBtn").addEventListener("click", e => { e.stopPropagation(); toggle("#acctMenu", "#whoBtn"); });
@@ -163,7 +168,7 @@ document.addEventListener("click", e => {
   if (e.target.closest("[data-chpw]")) { closeAll(); changePassword(); return; }
   if (e.target.closest("[data-move2fa]")) { closeAll(); move2fa(); return; }
   const o = e.target.closest("[data-open]"); if (o) { closeAll(); openTab(o.dataset.open); return; }
-  if (!e.target.closest(".appmenu, .acctmenu, #rowMenu, #pickMenu")) closeAll();
+  if (!e.target.closest(".appmenu, .acctmenu, #rowMenu, #pickMenu, [data-set], [data-sec-set]")) closeAll();
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") { closeAll(); if ($("#addScrim").classList.contains("on") && !ADD.busy) closeAdd(); }
@@ -789,12 +794,12 @@ function renderMail() {
   $$("#mSec button").forEach(x => x.classList.toggle("on", x.dataset.msec === (MAIL.sec || "starttls")));
   $("#mUser").value = MAIL.user || ""; $("#mPass").value = "";
   $("#mPass").placeholder = MAIL.has_pass ? "Saved · type to change" : "App password";
-  $("#mFromName").value = MAIL.from_name || "Pi Pilot"; $("#mFrom").value = MAIL.from_addr || ""; $("#mTo").value = (MAIL.to || []).join(", ");
+  $("#mFromName").value = MAIL.from_name || "Pi Pilot"; $("#mFrom").value = MAIL.from_addr || ""; $("#mTo").value = (MAIL.to || []).join(", "); $("#mUrl").value = MAIL.url || "";
   $("#mailAside").textContent = MAIL.host ? `Set Up · ${MAIL.host}` : "Not Set Up";
 }
 async function loadMail() { try { MAIL = await api("/api/app/smtp"); renderMail(); } catch (e) { toast(e.message, "bad"); } }
 const mailForm = () => ({ host: $("#mHost").value.trim(), port: +$("#mPort").value, sec: mailSec(), user: $("#mUser").value.trim(), password: $("#mPass").value,
-  from_name: $("#mFromName").value.trim(), from_addr: $("#mFrom").value.trim(), to: $("#mTo").value });
+  from_name: $("#mFromName").value.trim(), from_addr: $("#mFrom").value.trim(), to: $("#mTo").value, url: $("#mUrl").value.trim() });
 $$("#mSec button").forEach(b => b.onclick = () => { $$("#mSec button").forEach(x => x.classList.toggle("on", x === b)); $("#mPort").value = { starttls: 587, ssl: 465, none: 25 }[b.dataset.msec]; });
 $("#mSave").onclick = async () => {
   const b = $("#mSave"); b.disabled = true;

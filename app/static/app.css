@@ -1219,7 +1219,8 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
 .cp-namebox input { width: 100%; padding-right: 160px !important; }
 .cp-namebox .ptag { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); margin: 0; max-width: 150px; overflow: hidden; text-overflow: ellipsis; cursor: default; }
 .cp-row .tabs { height: 36px; }
-.cp-win input.search.plainin { background-image: none; padding-left: 10px; }
+input.search.plainin { background-image: none; padding-left: 10px; }
+.field input.search.plainin { width: 100%; }
 .cp-hint { margin: 6px 0 12px; font-size: 12px; color: var(--muted); }
 .cp-hint.bad { color: var(--bad); }
 .cp-tabs { align-self: flex-start; margin-bottom: 10px; }
@@ -1237,6 +1238,30 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
 .cp-ebody .gut .warn { color: #fff; background: var(--warn); padding: 0 4px; margin: 0 -4px; }
 .cp-ebody textarea { resize: none; border: 0; outline: 0; margin: 0; padding: 10px 14px; font: 12.5px/1.65 var(--mono); color: var(--text); background: transparent; white-space: pre; overflow: auto; tab-size: 2; }
 .cp-ebody textarea[readonly] { color: var(--text-2); }
+/* YAML colours: the text box is see-through and the coloured copy behind it lines up character for character */
+.cp-code { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.cp-code .cp-hl, .cp-code textarea { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 10px 14px; border: 0;
+  font: 12.5px/1.65 var(--mono); letter-spacing: 0; tab-size: 2; white-space: pre; word-wrap: normal; overflow: auto; box-sizing: border-box; }
+.cp-code .cp-hl { overflow: hidden; color: var(--text); pointer-events: none; }
+.cp-code textarea { color: transparent; caret-color: var(--text); background: transparent; }
+.cp-code textarea::placeholder { color: var(--faint); }
+.cp-code textarea::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); color: transparent; }
+.cp-code textarea[readonly] { color: transparent; }
+.cp-hl i { font-style: normal; }
+.cp-hl .yk { color: #4cc9f0; }
+.cp-hl .ys { color: #3ddc97; }
+.cp-hl .yn { color: #ffb547; }
+.cp-hl .yv { color: #ff7ab6; }
+.cp-hl .ya { color: #c39bff; }
+.cp-hl .yp { color: var(--muted); }
+.cp-hl .yc { color: var(--muted); font-style: italic; }
+:root:not([data-theme="dark"]) .cp-hl .yk { color: #0369a1; }
+:root:not([data-theme="dark"]) .cp-hl .ys { color: #047857; }
+:root:not([data-theme="dark"]) .cp-hl .yn { color: #b45309; }
+:root:not([data-theme="dark"]) .cp-hl .yv { color: #be185d; }
+:root:not([data-theme="dark"]) .cp-hl .ya { color: #7c3aed; }
+.cp-eside { display: flex; align-items: center; gap: 10px; }
+.cp-ehead .btn.icon { width: 26px; height: 24px; padding: 0; }
 .cp-drop { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border: 1.5px dashed var(--border-2); color: var(--muted); font-size: 13px; text-align: center; padding: 20px; }
 .cp-drop svg { width: 30px; height: 30px; color: var(--accent); }
 .cp-drop b { color: var(--text); font: 650 15px var(--display); }
@@ -1499,3 +1524,15 @@ thead th.cedge, .cdrag thead th.cedge { background-image: linear-gradient(var(--
 .dep-loghead .dep-tabs button { padding: 3px 10px; font-size: 12px; }
 .dep-loghead .dep-tabs button:disabled { opacity: .45; cursor: default; }
 .dep-log.yml { color: var(--text); }
+
+/* Delete Deployment: one box per volume; ticking one turns it red and says it can't be undone */
+.dialog .ack.dep-vol { flex-wrap: wrap; align-items: center; margin-top: 6px; padding: 9px 12px; background: var(--raised); border: 1px solid var(--border); color: var(--text); transition: background .15s, border-color .15s; }
+.dialog .ack.dep-vol > span { min-width: 0; overflow-wrap: anywhere; }
+.dialog .ack.dep-vol .irrev { display: none; flex-basis: 100%; align-items: center; gap: 6px; padding-left: 26px; font-style: normal; font-size: 12px; font-weight: 700; color: var(--bad); }
+.dialog .ack.dep-vol .irrev .ico { width: 13px; height: 13px; flex: none; }
+.dialog .ack.dep-vol:has(input:checked) { background: var(--bad-soft); border-color: var(--bad); }
+.dialog .ack.dep-vol:has(input:checked) b { color: var(--bad); }
+.dialog .ack.dep-vol:has(input:checked) .irrev { display: flex; }
+.dialog .dep-sub { margin: 12px 0 0; font-size: 12.5px; }
+.select .ico:last-child { transition: transform .15s ease; }
+.select.open .ico:last-child { transform: rotate(180deg); }

@@ -148,6 +148,11 @@ def _listening():
     return got
 
 
+def _vol_labels():
+    rc, out, _ = _run(["docker", "volume", "ls", "--format", "{{json .}}"], 30)
+    return {o.get("Name"): _labels(o.get("Labels")) for o in _jsonl(out)}
+
+
 def _state():
     cts = []
     rc, out, _ = _run(["docker", "ps", "-a", "--no-trunc", "--format", "{{json .}}"], 30)
@@ -439,6 +444,10 @@ def act_check(a):
         cts, nets, vols, imgs = _state()
         listen = _listening()
         mine = lambda proj: proj == name
+        vlab = _vol_labels()
+        # A volume that is already on the server and isn't this Pi Pilot deployment's own: it may hold data.
+        # Pi Pilot never decides about it (Compose would offer to recreate it, losing the data): the user does.
+        foreign = lambda real: real in vols and vlab.get(real, {}).get(LABEL) != name
         # deployment name
         if mode == "new" and any(c["project"] == name for c in cts):
             issues.append({"code": "name_taken", "kind": "bad"})
@@ -485,8 +494,10 @@ def act_check(a):
             if v.get("external"):
                 if real not in vols:
                     issues.append({"code": "vol_missing", "kind": "bad", "vol": key, "real": real})
-            elif v.get("name") and real in vols and not mine(vols[real]):
-                issues.append({"code": "vol_shared", "kind": "warn", "vol": key, "real": real})
+            elif foreign(real):
+                lab = vlab.get(real, {})
+                issues.append({"code": "vol_exists", "kind": "bad", "vol": key, "real": real,
+                               "owner": lab.get("com.docker.compose.project") or "", "by_pp": lab.get(LABEL) or ""})
         # folders and files on the server
         sdir = a.get("dir") or _os.path.join(STACKS, name)
         done, rel_dirs = set(), []
@@ -596,7 +607,8 @@ def act_check(a):
                    "networks": sum(1 for k, n in (cfg.get("networks") or {}).items() if not n.get("external") and k != "default")
                    + (1 if any(not s.get("network_mode") and (not s.get("networks") or "default" in (s.get("networks") or {})) for s in services.values()) else 0),
                    "svc_names": list(services), "net_keys": [k for k, n in (cfg.get("networks") or {}).items() if not n.get("external")],
-                   "vol_keys": [k for k, v in (cfg.get("volumes") or {}).items() if not v.get("external")],
+                   # never tag a volume that already exists: changing its labels makes Compose want to recreate it
+                   "vol_keys": [k for k, v in (cfg.get("volumes") or {}).items() if not v.get("external") and not foreign(v.get("name") or k)],
                    "images": sorted({(s.get("image") or "").strip() for s in services.values() if s.get("image") and not s.get("build")}),
                    "img_svcs": {}, "rel_dirs": sorted(set(rel_dirs))}
         for sn, sv in services.items():

@@ -184,7 +184,8 @@ function openMenu(html, x, y, onPick) {
   menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + "px";
   tip.classList.remove("on");
 }
-function closeMenu() { menu.classList.remove("on"); menuPick = null; }
+let menuFrom = null;     // the drop-down button whose list is open, so clicking it again closes it
+function closeMenu() { menu.classList.remove("on"); menuPick = null; if (menuFrom) menuFrom.classList.remove("open"); menuFrom = null; }
 // Opens a menu under the button that asked for it, its right edge on the button's. A screen may have redrawn its
 // rows (to highlight the picked one) since the click, so find the same button again before measuring it.
 function menuAt(btn, html, onPick) {
@@ -221,11 +222,14 @@ function pick(btn, items, value, onChange, opts = {}) {
   btn.innerHTML = `<span>${esc(lab(value))}</span>${ico("chev")}`;
   btn.onclick = e => {
     e.stopPropagation();
+    if (menuFrom === btn && menu.classList.contains("on")) { closeMenu(); return; }
     const r = btn.getBoundingClientRect();
     const list = q => items.filter(i => !q || i.label.toLowerCase().includes(q)).slice(0, 400)
       .map(i => `<button data-v="${esc(i.v)}" class="${i.v === value ? "chosen" : ""}">${esc(i.label)}${i.sub ? `<kbd>${esc(i.sub)}</kbd>` : ""}</button>`).join("");
     openMenu(`${opts.search ? `<input class="search menusearch" placeholder="Search">` : ""}<div class="mlist">${list("")}</div>`, r.left, r.bottom + 4, v => { value = v; btn.querySelector("span").textContent = lab(v); onChange(v); });
     menu.style.minWidth = r.width + "px";
+    if (menuFrom) menuFrom.classList.remove("open");
+    menuFrom = btn; btn.classList.add("open");
     const s = $(".menusearch", menu);
     if (s) { s.focus(); s.oninput = () => { $(".mlist", menu).innerHTML = list(s.value.trim().toLowerCase()); }; s.onclick = ev => ev.stopPropagation(); }
     $(".chosen", menu)?.scrollIntoView({ block: "center" });
@@ -310,6 +314,8 @@ $("#navs").addEventListener("click", e => { const b = e.target.closest(".nav[dat
 $("#hamb").onclick = () => document.body.classList.toggle("navopen");
 $("#railScrim").onclick = () => document.body.classList.remove("navopen");
 document.addEventListener("click", e => { const g = e.target.closest("[data-go]"); if (g) go(g.dataset.go); });
+// F1 opens Help in the page around this server tab, at this screen
+addEventListener("keydown", e => { if (e.key === "F1" && parent !== window) { e.preventDefault(); parent.postMessage("pp-help", location.origin); } });
 addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   document.body.classList.remove("navopen"); closeMenu(); $("#drawer").classList.remove("on");

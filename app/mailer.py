@@ -49,7 +49,24 @@ def public(s=None):
     return s
 
 
+URL_RX = re.compile(r"^https?://[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::\d{1,5})?(?:/[A-Za-z0-9._~%/-]*)?$")
+
+
+def _url(v):
+    """The address people open Pi Pilot at, for the button in emails: blank, or http(s)://name[:port][/path]."""
+    v = str(v or "").strip()
+    if not v:
+        return ""
+    if "://" not in v:
+        v = "https://" + v      # a bare name like pilot.example.com
+    v = v.rstrip("/")
+    if len(v) > 300 or not URL_RX.match(v):
+        raise HTTPError(400, "Enter Pi Pilot's address like https://pilot.example.com, or leave it blank")
+    return v
+
+
 def _clean(b, old, origin):
+    url = _url(b.get("url"))
     host = str(b.get("host") or "").strip()
     if not HOST_RX.match(host):
         raise HTTPError(400, "Enter the SMTP server's name, like smtp.example.com")
@@ -76,7 +93,7 @@ def _clean(b, old, origin):
     if not to or not all(ADDR_RX.match(t) for t in to):
         raise HTTPError(400, "Enter one or more recipient addresses, separated by commas")
     out = {"host": host, "port": port, "sec": sec, "user": user, "from_name": from_name, "from_addr": from_addr,
-           "to": to, "link": origin or old.get("link", ""), "saved": time.time()}
+           "to": to, "url": url, "link": url or origin or old.get("link", ""), "saved": time.time()}
     pw = b.get("password")
     if pw is None or pw == "":
         if old.get("pass_enc") and user:

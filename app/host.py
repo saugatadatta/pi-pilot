@@ -203,6 +203,8 @@ class Host:
         """Start a long-running process. Caller must call close_process(handle)."""
         if sudo and self.cfg.get("user") != "root":   # signed in as root already: no sudo needed (it may not even be installed)
             cmd = "sudo -n sh -c " + q(cmd)
+        if term is None and stdin_text is None:
+            cmd = stop_with_session(cmd)
         slot, conn = await self._acquire(long=True)
         kw = {"encoding": None}
         if term:
@@ -245,6 +247,21 @@ class Host:
     def reset_backoff(self):
         for slot in self.pool:
             slot.fail_until, slot.backoff = 0.0, 1.0
+
+
+def stop_with_session(cmd):
+    """Wrap a long-running command so it ends when Pi Pilot closes its SSH session.
+
+    Without a terminal, sshd doesn't signal a command when the session closes: a quiet one such as
+    `docker logs -f` of an idle container never writes, never notices, and runs on for good, holding one of
+    the server's sessions (sshd's MaxSessions) until new ones are refused. Here the command runs in its own
+    process group with stdin from /dev/null, while a watcher reads the session's stdin; that read ends only
+    when the session closes, and then the whole group is stopped. The command's own exit status is kept."""
+    return ("exec 3<&0; "
+            "if command -v setsid >/dev/null 2>&1; then setsid sh -c " + q(cmd) + " </dev/null & p=$!; g=-$p; "
+            "else sh -c " + q(cmd) + " </dev/null & p=$!; g=$p; fi; "
+            "{ cat <&3 >/dev/null 2>&1; kill -TERM -- $g 2>/dev/null; } & w=$!; "
+            "wait $p; s=$?; kill $w 2>/dev/null; exit $s")
 
 
 class _Proc:

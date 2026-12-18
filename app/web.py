@@ -36,6 +36,7 @@ def is_https(req):
     return '"scheme":"https"' in (h.get("cf-visitor") or "").replace(" ", "").lower()
 
 
+mimetypes.add_type("image/webp", ".webp")   # Help screenshots, whatever the system's own list says
 ASSET_RX = re.compile(rb'((?:src|href)="/[A-Za-z0-9_./-]+\.(?:js|css))"')
 PAGES = {"/": "/shell.html", "": "/shell.html", "/app": "/index.html", "/login": "/login.html",
          "/index.html": "/404", "/shell.html": "/404", "/login.html": "/404"}
@@ -253,13 +254,22 @@ class App:
             last = time.monotonic()
             agen = res.gen
             nxt = None
+            # A page that goes away closes its connection. Watch for that directly: a quiet stream (an idle
+            # container's logs) may never write, and on some systems a write to a closed connection doesn't fail,
+            # so the stream and the SSH session behind it used to stay open for good.
+            gone = asyncio.ensure_future(req.reader.read(1)) if req.reader is not None else None
             try:
                 while True:
                     # Keep one pending read of the generator across pings: wait_for would cancel it on timeout,
                     # which ends the generator, so every quiet stream used to close after 15 s and reconnect.
                     if nxt is None:
                         nxt = asyncio.ensure_future(agen.__anext__())
-                    done, _ = await asyncio.wait({nxt}, timeout=15)
+                    done, _ = await asyncio.wait({nxt} | ({gone} if gone else set()), timeout=15,
+                                                 return_when=asyncio.FIRST_COMPLETED)
+                    if gone is not None and gone.done():
+                        break                      # the page closed the connection (or sent something it shouldn't)
+                    if writer.is_closing():
+                        break
                     if not done:
                         writer.write(b": ping\n\n")
                         await writer.drain()
@@ -288,6 +298,11 @@ class App:
             except (ConnectionError, asyncio.CancelledError):
                 pass
             finally:
+                if gone is not None:
+                    if not gone.done():
+                        gone.cancel()
+                    elif not gone.cancelled():
+                        gone.exception()           # read it, so asyncio doesn't warn about it
                 if nxt is not None and not nxt.done():
                     nxt.cancel()
                     try:

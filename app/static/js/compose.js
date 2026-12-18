@@ -61,9 +61,45 @@ function cpGutter() {
   CP.issues.forEach(i => { if (i.line && (!mark[i.line] || i.kind === "bad")) mark[i.line] = i.kind; });
   $("#cpGut").innerHTML = Array.from({ length: n }, (_, i) => mark[i + 1] ? `<span class="${mark[i + 1]}">${i + 1}</span>` : i + 1).join("\n");
   $("#cpLines").textContent = `${n} Line${n === 1 ? "" : "s"}`;
+  cpPaint();
 }
-$("#cpYaml").addEventListener("scroll", () => { $("#cpGut").scrollTop = $("#cpYaml").scrollTop; });
+// ---- YAML colours: a coloured copy of the text sits exactly behind the (see-through) text box ----
+const yEsc = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function yValue(v) {
+  // a value: quoted text, ${VARIABLES}, numbers and true/false/null, anchors; anything else stays plain
+  return v.replace(/("(?:[^"\\]|\\.)*"?|'(?:[^']|'')*'?)|(\$\{[^}]*\}?|\$[A-Za-z_]\w*)|(^|[\s\[,{])((?:-?\d[\d._]*(?:\.\d+)?)|true|false|yes|no|on|off|null|~)(?=$|[\s,\]}])|([&*][\w-]+)/gi,
+    (m, q, vr, pre, lit, anc) => q ? `<i class="ys">${yEsc(q).replace(/(\$\{[^}]*\}?)/g, '<i class="yv">$1</i>')}</i>` : vr ? `<i class="yv">${yEsc(vr)}</i>`
+      : lit ? `${yEsc(pre)}<i class="yn">${yEsc(lit)}</i>` : anc ? `<i class="ya">${yEsc(anc)}</i>` : yEsc(m));
+}
+function yLine(l) {
+  // split off a comment: a # at the start or after a space, outside quotes
+  let cut = -1, sq = false, dq = false;
+  for (let i = 0; i < l.length; i++) {
+    const c = l[i];
+    if (c === "'" && !dq) sq = !sq; else if (c === '"' && !sq && l[i - 1] !== "\\") dq = !dq;
+    else if (c === "#" && !sq && !dq && (i === 0 || /\s/.test(l[i - 1]))) { cut = i; break; }
+  }
+  const body = cut < 0 ? l : l.slice(0, cut), note = cut < 0 ? "" : `<i class="yc">${yEsc(l.slice(cut))}</i>`;
+  const m = body.match(/^(\s*)((?:-\s+)*)((?:"[^"]*"|'[^']*'|[^\s:#'"][^:#]*?))(\s*:)(?=\s|$)(.*)$/);
+  if (m) return `${m[1]}${m[2] ? `<i class="yp">${yEsc(m[2])}</i>` : ""}<i class="yk">${yEsc(m[3])}</i><i class="yp">${yEsc(m[4])}</i>${yValue(m[5])}${note}`;
+  const d = body.match(/^(\s*)((?:-\s*)+)(.*)$/);
+  if (d) return `${d[1]}<i class="yp">${yEsc(d[2])}</i>${yValue(d[3])}${note}`;
+  return yValue(body) + note;
+}
+function cpPaint() {
+  const ta = $("#cpYaml");
+  // the extra line keeps the coloured copy as tall as the text box when the file ends in a new line
+  $("#cpHl").innerHTML = ta.value ? ta.value.split("\n").map(yLine).join("\n") + "\n " : "";
+  cpScrollHl();
+}
+function cpScrollHl() { const ta = $("#cpYaml"), hl = $("#cpHl"); hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; }
+$("#cpYaml").addEventListener("scroll", () => { $("#cpGut").scrollTop = $("#cpYaml").scrollTop; cpScrollHl(); });
 $("#cpYaml").addEventListener("input", () => cpStale());
+$("#cpCopy").addEventListener("click", async () => {
+  const t = $("#cpYaml").value;
+  if (!t.trim()) return toast("The file is empty", "bad");
+  toast(await copyText(t) ? `Copied ${$("#cpFileName").textContent}` : "Couldn't copy: select the text and press Ctrl+C", "");
+});
 $("#cpYaml").addEventListener("keydown", e => { if (e.key === "Tab" && !CP.ro) { e.preventDefault(); document.execCommand("insertText", false, "  "); } });
 function cpStrip(state, html) { const c = $("#cpCheck"); c.className = "cp-check " + (state || ""); c.innerHTML = html; }
 const cpNarrow = () => innerWidth <= 1100;
@@ -214,6 +250,17 @@ async function cpApplyFix(f) {
   const L = cpLines();
   if (f.type === "to_list") { const m = L[f.line - 1].match(/^(\s*)([\w-]+):\s*(.+)$/); if (m) L.splice(f.line - 1, 1, `${m[1]}${m[2]}:`, `${m[1]}  - ${m[3]}`); }
   else if (f.type === "drop_line") L.splice(f.line - 1, 1);
+  else if (f.type === "use_volume") {
+    // the volume's own settings only describe how to create it; an existing one is used as it is
+    const i = f.line - 1, m = (L[i] || "").match(/^(\s*)(["']?)([^"':#]+)\2\s*:/);
+    if (!m || m[3].trim() !== f.vol) throw new Error(`Couldn't find the volume ${f.vol} in the file. Under it, write external: true and name: ${f.real}.`);
+    const ind = m[1].length, isBody = l => !l.trim() || l.trim().startsWith("#") || l.search(/\S/) > ind;
+    let j = i + 1, child = null;
+    while (j < L.length && isBody(L[j])) { if (child === null && L[j].trim() && !L[j].trim().startsWith("#")) child = L[j].search(/\S/); j++; }
+    while (j > i + 1 && (!L[j - 1].trim() || L[j - 1].trim().startsWith("#"))) j--;
+    const pad = " ".repeat(child ?? ind + 2);
+    L.splice(i, j - i, `${m[1]}${m[2]}${m[3]}${m[2]}:`, `${pad}external: true    # already on the server: used as it is, with its data`, `${pad}name: ${JSON.stringify(f.real)}`);
+  }
   else if (f.type === "replace") L[f.line - 1] = L[f.line - 1].split(f.from).join(f.to);
   else if (f.type === "dollar") L[f.line - 1] = L[f.line - 1].replace(/(?<!\$)\$(?![{$])/g, "$$$$");
   else if (f.type === "port") L[f.line - 1] = L[f.line - 1].replace(new RegExp(`(^|[^\\d])${f.from}:`), `$1${f.to}:`);
@@ -291,12 +338,13 @@ function cpPull(its, step) {
     if (i.stage === "check") return "Checking registry";
     if (i.stage === "same") return `Up To Date<small>no download</small>`;
     if (i.stage === "local") return `On This Server<small>not on a registry</small>`;
-    if (i.stage === "dl") return `${fmt.bytes(i.dl)} / ${fmt.bytes(i.total)}<small>${fmt.rate(i.speed)} · downloading</small>`;
+    if (i.stage === "dl") return i.total && i.dl >= i.total ? `${fmt.bytes(i.total)} downloaded<small>unpacking next</small>`
+      : `${fmt.bytes(i.dl)} / ${fmt.bytes(i.total)}<small>${fmt.rate(i.speed)} · downloading</small>`;
     if (i.stage === "ex") return `${i.lt ? `Unpacking ${Math.min(i.ld + 1, i.lt)} of ${i.lt} Layers` : "Unpacking"}<small>${i.ex ? `${fmt.bytes(i.ex)} of ${fmt.bytes(i.total)} written` : `${fmt.bytes(i.total)} downloaded`}${i.ex_size ? ` · this layer ${fmt.bytes(i.ex_size)}, ${i.ex_secs || 0} s` : " · writing to disk"}</small>`;
     if (i.stage === "error") return `<span class="bad">Failed</span><small>${esc(i.error || "")}</small>`;
     return `<span class="ok">Downloaded</span><small>${i.total ? fmt.bytes(i.total) + " · " : ""}newer image</small>`;
   };
-  box.innerHTML = `<div class="cp-pullhead"><b>${finished ? "Images Ready" : "Pulling Images"}</b><span class="num">${finished ? `${its.length} image${its.length > 1 ? "s" : ""}` : `${pct.toFixed(0)}% · ${its.some(i => i.stage === "ex") ? `${fmt.bytes(its.reduce((a, i) => a + (i.ex || 0), 0))} of ${fmt.bytes(totalB)} written` : `${fmt.bytes(doneB)} of ${fmt.bytes(totalB)}`}`}</span></div>
+  box.innerHTML = `<div class="cp-pullhead"><b>${finished ? "Images Ready" : "Pulling Images"}</b><span class="num">${finished ? `${its.length} image${its.length > 1 ? "s" : ""}` : `${pct.toFixed(0)}% · ${its.some(i => i.stage === "ex") ? `${fmt.bytes(its.reduce((a, i) => a + (i.ex || 0), 0))} of ${fmt.bytes(totalB)} written` : `${fmt.bytes(doneB)} of ${fmt.bytes(totalB)} downloaded`}`}</span></div>
     ${its.map(i => `<div class="pull-row"><span><b>${esc((i.names || []).join(", ") || i.image.split("/").pop())}</b><code>${esc(i.image)}</code></span><div class="pbar ${["done", "same", "local"].includes(i.stage) ? "done" : i.stage === "wait" ? "idle" : ""}"><i style="width:${pctOf(i)}%"></i></div><span class="stat">${st(i)}</span></div>`).join("")}`;
 }
 async function cpDeploy() {

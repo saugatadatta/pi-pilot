@@ -7,6 +7,7 @@
 <link rel="icon" href="/favicon.svg">
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/shell.css">
+<link rel="stylesheet" href="/help/help.css">
 <script src="/theme.js"></script>
 </head>
 <body class="shell">
@@ -18,6 +19,7 @@
     <svg class="ico chev"><use href="#i-chev"/></svg>
   </button>
   <nav class="stabs" id="stabs" aria-label="Open servers"></nav>
+  <button class="helpbtn" id="helpBtn" aria-label="Help" data-tip="Help (F1)"><svg class="ico"><use href="#i-help"/></svg></button>
   <button class="whoami" id="whoBtn" aria-label="Your account" aria-haspopup="menu"><span class="av" id="whoAv">·</span></button>
 </header>
 
@@ -82,6 +84,7 @@
           <div><span><b>Sign In As</b><small>Leave both blank for a relay that needs no sign-in.</small></span><span class="mailin"><input class="search plainin" id="mUser" placeholder="User name" autocomplete="off" spellcheck="false"><input class="search plainin" id="mPass" type="password" placeholder="App password" autocomplete="new-password"></span></div>
           <div><span><b>From</b><small>How the email shows up in the inbox.</small></span><span class="mailin"><input class="search plainin" id="mFromName" value="Pi Pilot" aria-label="From name"><input class="search plainin" id="mFrom" placeholder="pi-pilot@example.com" aria-label="From address" spellcheck="false"></span></div>
           <div><span><b>Send To</b><small>One or more addresses, separated by commas.</small></span><span class="mailin"><input class="search plainin" id="mTo" placeholder="you@example.com" spellcheck="false"></span></div>
+          <div><span><b>Pi Pilot Address</b><small>Where the Open Pi Pilot button in emails leads, such as your own domain. Blank uses the address you're on when you save.</small></span><span class="mailin"><input class="search plainin" id="mUrl" placeholder="https://pilot.example.com" spellcheck="false" autocomplete="off" inputmode="url"></span></div>
           <div class="mailfoot"><span class="mailnote"><svg class="ico"><use href="#i-lock"/></svg>The password is kept encrypted on the Pi Pilot server and never shown again. Which updates send email is chosen per container under Containers → Auto-Update.</span><span class="btns"><button class="btn" id="mPreview">Preview Email…</button><button class="btn" id="mTest">Send Test Email</button><button class="btn primary" id="mSave">Save</button></span></div>
         </div>
       </div>
@@ -98,7 +101,7 @@
         <div class="panel" id="s-look">
           <div class="ph"><h3>Appearance</h3><span class="aside">This Device Only</span></div>
           <div class="rows">
-            <div><span><b>Theme</b><small>Light is the default.</small></span><div class="tabs" id="themeTabs"><button data-theme-set="light">Light</button><button data-theme-set="dark">Dark</button></div></div>
+            <div><span><b>Theme</b><small>Dark is the default.</small></span><div class="tabs" id="themeTabs"><button data-theme-set="light">Light</button><button data-theme-set="dark">Dark</button></div></div>
           </div>
         </div>
       </div>
@@ -235,8 +238,32 @@
   <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+
+<symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></symbol>
+<symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8l9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8"/></symbol>
+<symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h6.5"/></symbol>
+<symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l8.8 8.8 8.8-8.8a5.5 5.5 0 0 0 0-7.8z"/><path d="M3.5 12h4l1.5-2.5 3 5 1.5-2.5h7"/></symbol>
+<symbol id="i-power" viewBox="0 0 24 24"><path d="M18.4 6.6a9 9 0 1 1-12.8 0M12 2v10"/></symbol>
+<symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="i-drive" viewBox="0 0 24 24"><path d="M22 12H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1zM6 16h.01M10 16h.01"/></symbol>
+<symbol id="i-archive" viewBox="0 0 24 24"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></symbol>
+<symbol id="i-chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="0"/><path d="M9 9h6v6H9zM9 1v4M15 1v4M9 19v4M15 19v4M19 9h4M19 15h4M1 9h4M1 15h4"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+<symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></symbol>
+<symbol id="i-gauge" viewBox="0 0 24 24"><path d="M3.3 17a9 9 0 1 1 17.4 0M12 14l4.5-4.5"/><circle cx="12" cy="14" r="1.5"/></symbol>
+<symbol id="i-tag" viewBox="0 0 24 24"><path d="M3 12V3h9l9 9-9 9-9-9z"/><path d="M7.5 7.5h.01"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></symbol>
+<symbol id="i-restart" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></symbol>
+<symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.4-2.7 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 17.4h.01" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></symbol>
 </svg>
 <script src="/shell.js"></script>
+<script src="/help/help.js"></script>
+<script src="/help/sizes.js"></script>
+<script src="/help/help-ui.js"></script>
 <script src="/tsort.js"></script>
 <script src="/tcols.js"></script>
 </body>

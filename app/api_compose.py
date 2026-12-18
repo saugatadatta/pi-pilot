@@ -114,11 +114,17 @@ async def _stack(name):
     f = f"label=com.docker.compose.project={name}"
     r = await host.run(f"docker ps -a --filter {q(f)} --format '{{{{.ID}}}}\t{{{{.Names}}}}\t{{{{.State}}}}'; echo '--'; "
                        f"docker network ls --filter {q(f)} --format '{{{{.Name}}}}'; echo '--'; "
-                       f"docker volume ls --filter {q(f)} --format '{{{{.Name}}}}'", timeout=30)
+                       f"docker volume ls --filter {q(f)} --format '{{{{.Name}}}}'; echo '--'; "
+                       f"docker volume ls --filter {q(f)} --filter {q('label=' + LABEL + '=' + name)} --format '{{{{.Name}}}}'", timeout=30)
     parts = (r.out + "\n").split("--\n")
     cts = [dict(zip(("id", "name", "state"), ln.split("\t"))) for ln in parts[0].splitlines() if ln.count("\t") == 2]
     nets = [x for x in (parts[1] if len(parts) > 1 else "").split() if x]
-    vols = [x for x in (parts[2] if len(parts) > 2 else "").split() if x]
+    every = [x for x in (parts[2] if len(parts) > 2 else "").split() if x]
+    # Only volumes this deployment made in Pi Pilot can ever be offered for deletion. A volume that was already on
+    # the server (from a Portainer stack of the same name, say) and that the deployment only uses is never offered.
+    made = set((parts[3] if len(parts) > 3 else "").split())
+    vols = [v for v in every if v in made]
+    p = dict(p, borrowed=[v for v in every if v not in made])
     self_in = any(c["name"] == "pi-pilot" or (SELF_ID and SELF_ID.startswith(c["id"][:12])) for c in cts)
     return p, cts, nets, vols, self_in
 
@@ -167,7 +173,8 @@ class _claim:
 
 
 def _stack_view(name, p, cts, nets, vols, self_in, shared=None):
-    return {"name": name, "by": p["by"], "dir": p["dir"], "containers": cts, "networks": nets, "volumes": vols, "shared_nets": shared or {},
+    return {"name": name, "by": p["by"], "dir": p["dir"], "containers": cts, "networks": nets, "volumes": vols, "borrowed_volumes": p.get("borrowed") or [],
+            "shared_nets": shared or {},
             "self": self_in, "deletable": p["by"] == "pp" and not self_in,
             "running": sum(1 for c in cts if c["state"] in ("running", "paused", "restarting"))}
 
@@ -395,9 +402,14 @@ def explain(text, i, name):
     elif c == "vol_missing":
         out.update(line=key_line(text, ["volumes", i["vol"]]), title=f"Volume {i['real']} doesn't exist",
                    why="external: true means the volume must already be there. Create it first, or remove external: true to let this deployment create it.")
-    elif c == "vol_shared":
-        out.update(line=key_line(text, ["volumes", i["vol"]]), title=f"Volume {i['real']} already exists",
-                   why="It belongs to something else, so this deployment will use the same data. Fine if that's what you want; otherwise give it another name.")
+    elif c == "vol_exists":
+        who = (f" It was made by the deployment {i['by_pp']} in Pi Pilot." if i.get("by_pp") else
+               f" It was made by the stack {i['owner']} (Portainer or docker compose)." if i.get("owner") else
+               " It was made outside Docker Compose.")
+        out.update(line=key_line(text, ["volumes", i["vol"]]), title=f"Volume {i['real']} already exists: use it?",
+                   why=("It is already on the server and may hold data." + who + " Pi Pilot never deletes or recreates a volume by itself. "
+                        "Use This Volume keeps it, with its data, exactly as it is. To start with an empty volume instead, give it another name in the file."),
+                   fix={"type": "use_volume", "vol": i["vol"], "real": i["real"], "line": key_line(text, ["volumes", i["vol"]]), "label": "Use This Volume"})
     elif c == "dir":
         out.update(line=first_line(text, i["path"]), title=f"Folder {i['path']} doesn't exist",
                    why="Docker would create it owned by root, and many images can't write to a root-owned folder. Create it first so it belongs to your user."
@@ -459,11 +471,11 @@ PASSED = [("docker", "Compose File Valid", "Docker Compose read the file and fou
           ("cname", "Names Free", "No other container already uses these container names"),
           ("net", "Networks OK", "Network drivers, bridge names and subnets are valid and free"),
           ("ip", "Fixed IPs Free", "Fixed addresses are valid, inside their subnet and not taken"),
-          ("vol", "Volumes OK", "Named volumes exist or can be made, and no other deployment owns them"),
+          ("vol", "Volumes OK", "Named volumes exist or can be made; ones already on the server are used only when you choose to"),
           ("dir", "Folders Writable", "Bind folders and files exist, or can be made, and the containers can write to them"),
           ("env", "Variables Set", "Every variable the file uses has a value"),
           ("img", "Images Found", "Every image and tag exists on its registry")]
-GROUP = {"port": "port", "port_dup": "port", "cname": "cname", "net_missing": "net", "net_shared": "net", "vol_missing": "vol", "vol_shared": "vol", "vol_perm": "vol", "bind_perm": "dir",
+GROUP = {"port": "port", "port_dup": "port", "cname": "cname", "net_missing": "net", "net_shared": "net", "vol_missing": "vol", "vol_exists": "vol", "vol_perm": "vol", "bind_perm": "dir",
          **{k: "net" for k in ("net_driver", "net_swarm", "net_ifname_bad", "net_ifname_used", "net_subnet_bad", "net_subnet_host", "net_gateway",
                                "net_range", "net_overlap", "net_route", "net_twin", "net_changed")},
          **{k: "ip" for k in ("ip_bad", "ip_scale", "ip_v6", "ip_nosubnet", "ip_outside", "ip_reserved", "ip_dup", "ip_taken", "ip_in_range")},
@@ -593,11 +605,20 @@ def register(app):
     @app.route("POST", "/api/compose/stack/delete")
     async def stack_delete(req):
         b = await req.json()
-        name, with_vols = str(b.get("project", "")).strip(), bool(b.get("volumes"))
+        name = str(b.get("project", "")).strip()
+        pick = b.get("volumes")      # the volumes the user ticked, one by one; nothing is deleted unless ticked
         if not NAME_RX.match(name):
             raise HTTPError(400, "Unknown deployment")
         with _claim(name):
             p, cts, nets, vols, self_in = await _stack(name)
+            every = vols + p.get("borrowed", [])
+            if isinstance(pick, list):
+                bad = [v for v in pick if v not in every]
+                if bad:
+                    raise HTTPError(400, f"{bad[0]} isn't one of this deployment's volumes")
+                gone = [v for v in every if v in pick]
+            else:
+                gone = list(vols) if pick is True else []     # older pages: the volumes it made, when ticked
             if self_in:
                 raise HTTPError(403, "This deployment includes Pi Pilot itself, so Pi Pilot can't delete it.")
             if p["by"] != "pp":
@@ -610,10 +631,10 @@ def register(app):
             out = [ln.strip() for ln in r.out.splitlines() if ln.strip()]
             if not r.ok:
                 raise HTTPError(400, (out[-1] if out else "Docker Compose couldn't remove it")[:400])
-            if with_vols and vols:
-                # only the volumes labelled with this deployment, the same list the confirmation showed
-                rv = await host.run("docker volume rm -- " + " ".join(q(v) for v in vols) + " 2>&1", timeout=120)
-                out += [ln.strip() for ln in rv.out.splitlines() if ln.strip() and ln.strip() not in vols]
+            if gone:
+                # exactly the volumes the user ticked in the confirmation
+                rv = await host.run("docker volume rm -- " + " ".join(q(v) for v in gone) + " 2>&1", timeout=120)
+                out += [ln.strip() for ln in rv.out.splitlines() if ln.strip() and ln.strip() not in gone]
             left = (await host.run(f"docker ps -aq --filter {q('label=com.docker.compose.project=' + name)}", timeout=20)).out.split()
             still = (await host.run(f"docker network ls --format '{{{{.Name}}}}' --filter {q('label=com.docker.compose.project=' + name)}", timeout=20)).out.split()
             kept_nets = await _net_users(still, set())
@@ -626,9 +647,9 @@ def register(app):
                 store.drop(_hkey(name))
             except Exception:  # noqa: BLE001
                 pass
-            log.info("%s deleted deployment %s on %s (volumes %s)", req.user, name, current().name, "deleted" if with_vols else "kept")
+            log.info("%s deleted deployment %s on %s (volumes deleted: %s)", req.user, name, current().name, ", ".join(gone) or "none")
             return json_response({"ok": True, "log": out[-40:], "containers": len(cts), "networks": nets,
-                                  "volumes": vols if with_vols else [], "kept_volumes": [] if with_vols else vols,
+                                  "volumes": gone, "kept_volumes": [v for v in every if v not in gone],
                                   "removed_dir": removed_dir, "kept_dir": kept_dir, "dir": p["dir"], "kept_networks": kept_nets})
 
     @app.route("GET", "/api/compose/history")
@@ -749,8 +770,9 @@ async def stream_cmd(job, cmd, on_line=None, timeout=900):
                 m = re.match(r"\s*(Container|Network|Volume)\s+(\S+)\s+(\w+)", last["ln"])
                 verb = {"Recreate": "recreating", "Create": "creating", "Waiting": "waiting for"}.get(m.group(3), m.group(3).lower()) if m else ""
                 what = f"{verb} {m.group(1).lower()} {m.group(2)}" if m and verb.endswith(("ing", "for")) else "working"
-                if m and m.group(3) in ("Creating", "Recreate") and m.group(1) == "Container":
-                    what += " (Docker is preparing its file system; big images take longer)"
+                if m and m.group(3) in ("Creating", "Recreate") and m.group(1) == "Container" and not last.get("told"):
+                    last["told"] = True
+                    job.log("… Docker is preparing the container's file system; big images take longer")
                 job.log(f"… still {what}, {int(now - last['since'])} s")
 
     ticker = asyncio.ensure_future(tick())
@@ -920,12 +942,12 @@ async def do_deploy(job, name, yml, env, p, opts):
 
     async def scrap_new():
         """A NEW deployment that failed: take away everything this deploy made, so nothing is left behind.
-        Volumes that already existed (kept from an earlier deployment of the same name) are never touched."""
+        Volumes are never removed: Pi Pilot doesn't decide to delete data, even in a volume this deploy just made."""
         await stream_cmd(job, base + " down", timeout=120)
         made = [v for v in (await host.run(f"docker volume ls -q --filter {vol_filter}", timeout=20)).out.split() if v not in vols_before]
         if made:
-            await host.run("docker volume rm " + " ".join(q(v) for v in made), timeout=60)
-            job.log(f"Removed volume{'s' if len(made) > 1 else ''} {', '.join(made)} this deploy had just created")
+            job.log(f"Kept volume{'s' if len(made) > 1 else ''} {', '.join(made)}: Pi Pilot never deletes a volume by itself. "
+                    f"Deploying {name} again uses {'them' if len(made) > 1 else 'it'}.")
         if await _tidy_dir(d, fname):
             job.log(f"Removed {d}")
             return " Nothing this deploy made is left on the server; your file is still in the editor."

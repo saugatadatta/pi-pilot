@@ -4,13 +4,17 @@
 updates, firewall, scheduled tasks, logs and a terminal, for a Raspberry Pi, home servers and cloud VMs, all in tabs on
 one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on the servers it manages.
 
-![Pi Pilot, light theme: the Performance screen of a Raspberry Pi, with CPU, memory, disk, Wi-Fi and temperature graphs](docs/screenshot-light.png)
+![Pi Pilot, dark theme: the Performance screen of a Raspberry Pi, with CPU, memory, disk, network and temperature graphs](docs/screenshot-dark.png)
 
-![Pi Pilot, dark theme: the same screen in the dark theme](docs/screenshot-dark.png)
+![Pi Pilot, dark theme: the Containers screen, with live stats, image update badges and the selected container's logs](docs/screenshot-containers.png)
+
+![Pi Pilot, light theme: the Performance screen in the light theme](docs/screenshot-light.png)
+
+[![MIT licence](https://img.shields.io/badge/licence-MIT-e11d63)](LICENSE) ![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-0ea5e9)
 
 **Contents** — [Highlights](#highlights) · [Requirements](#requirements) · [Install](#install) ·
 [First run](#first-run) · [Adding servers](#adding-servers) · [Screens](#screens) · [Security](#security) ·
-[Data](#data) · [Project layout](#project-layout)
+[Data](#data) · [Versions](#versions) · [Project layout](#project-layout) · [Licence](#licence)
 
 ---
 
@@ -43,13 +47,16 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   history for 90 days, and an email report can go out through your SMTP server. Public registries only.
 - **fwknop port knocking.** For servers whose SSH port stays closed until a signed fwknop packet opens it. Read the
   keys from the fwknop client's QR code.
-- **Phone and tablet friendly.** Light and dark themes, flat and square.
+- **Built-in help.** The **?** beside your initial (or F1) opens Help at the screen you are on: every screen explained,
+  with screenshots, steps and tips, and a search.
+- **Phone and tablet friendly.** Dark (default) and light themes, flat and square.
 
 ## Requirements
 
 - **Where Pi Pilot runs:** Docker (a Raspberry Pi, a NAS, any Linux box; `linux/amd64` and `linux/arm64` images), or
   Windows with Python 3.11 or newer.
-- **Each managed server:** Linux with an SSH server. For live readings: `python3` (most distributions have it).
+- **Each managed server:** Linux with an SSH server (tested on Raspberry Pi OS, Debian and Ubuntu; other distributions
+  should work for most screens). For live readings: `python3` (most distributions have it).
   For admin actions (services, updates, firewall, power): `sudo` without a password, or signing in as root. Without
   them Pi Pilot still shows what it can.
 
@@ -65,7 +72,8 @@ docker compose -f docker/docker-compose.yml up -d
 ```
 
 The image is `ghcr.io/saugatadatta/pi-pilot:latest`, built by GitHub Actions on every push to `main`. The page is on
-port **8770**: `http://<docker-host>:8770`.
+port **8770**: `http://<docker-host>:8770`. To stay on a release, use a version tag instead of `latest`, such as
+`ghcr.io/saugatadatta/pi-pilot:1.0.0` (see [Versions](#versions)).
 
 ### Windows, one click
 
@@ -111,7 +119,7 @@ client's QR image. Pi Pilot never changes a server's firewall to open SSH itself
 | Group | Screens |
 |---|---|
 | Monitor | Processes (sortable, grouped, end/priority, details panel), Performance (CPU time split, caches and flaws; memory detail; disk IOPS and file system; network packets, link and Docker networks; temperature) |
-| Containers | Containers with start, stop, restart, pause, logs, live stats, image update badges, automatic updates, image pull with progress, shell, Compose stacks (view, edit, deploy) with coloured stack tags |
+| Containers | Containers with start, stop, restart, pause, logs, live stats, image update badges, automatic updates, image pull with progress, shell, Compose stacks (view, edit, deploy) with coloured stack tags, whole-deployment start/stop/restart/delete and Deploy History (log and compose file of each run) |
 | Network | Network And Routing (interfaces, routes, Docker networks map, speed test), Firewall |
 | Manage | Health Check, Updates And Software, Services, Startup, Scheduled Tasks (cron and timers, in plain words), Storage (drives, usage, drive speed test), Backup And Restore, Users And Logins, Logs |
 | System | Hardware, Overclock (Raspberry Pi only, with a trial boot that rolls back), System And Power |
@@ -133,6 +141,10 @@ or a failed service. Everything that changes a server asks for confirmation firs
   to roll it back); by default it only downloads its own new image. Secrets in command lines (tokens, passwords) are masked before they reach the page;
   Read Only users see container environment variable names only.
 - Pi Pilot protects the SSH service and its own container from being stopped from its own pages.
+- Helper scripts get their input on standard input, never on the command line, so secrets don't show in `ps`. Files
+  that may hold secrets (Pi Pilot's data, saved compose files and `.env`) are created readable by their owner only.
+- Behind https (for example a Cloudflare Tunnel), the sign-in cookie is marked `Secure`, so the browser never sends it
+  over plain http.
 - Keep the page on your home network, or behind a tunnel with its own sign-in. Run it as `-Lan` only on networks you
   trust.
 
@@ -141,6 +153,12 @@ or a failed service. Everything that changes a server asks for confirmation firs
 Everything is in one folder (the `pi-pilot-data` volume, or `%LOCALAPPDATA%\PiPilot` on Windows): Pi Pilot's own SSH
 key, users and sessions, the server list, each server's saved identity, keys and settings, and a few days of history.
 Back it up; deleting it starts Pi Pilot fresh.
+
+## Versions
+
+Pi Pilot uses [semantic versions](https://semver.org). **About Pi Pilot** (in the Pi Pilot menu, and in App Settings)
+shows the version and the build it runs. Every push to `main` publishes `latest`; each release tag `vX.Y.Z` also
+publishes `X.Y.Z` and `X.Y`, so you can stay on a release you know works.
 
 ## Project layout
 
@@ -154,8 +172,14 @@ app/                 the app: Python backend (asyncio + asyncssh) and the page (
   mailer.py          email settings and the update report
   auth.py            users, sessions, two-step sign-in
   static/            shell (tabs), app screens, sign-in page, vendor libraries (xterm.js, jsQR)
+    help/            the built-in Help: topics (help.js), window (help-ui.js) and screenshots (img/)
+  version.py         version number and About details
 docker/              Dockerfile and docker-compose.yml
 .github/workflows/   builds and publishes the image
 run.ps1              one-click run on Windows
 requirements.txt     asyncssh, bcrypt, segno
 ```
+
+## Licence
+
+[MIT](LICENSE): free to use, change and share, with no warranty.

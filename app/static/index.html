@@ -328,8 +328,8 @@
         <div class="cp-pane" id="cpPaneFile">
           <div class="cp-note" id="cpNote" hidden></div>
           <div class="cp-editor" id="cpEditor">
-            <div class="cp-ehead"><span class="mono" id="cpFileName">docker-compose.yml</span><span class="aside" id="cpLines"></span></div>
-            <div class="cp-ebody"><pre class="gut" id="cpGut" aria-hidden="true"></pre><textarea id="cpYaml" spellcheck="false" autocomplete="off" wrap="off" aria-label="Compose file"></textarea></div>
+            <div class="cp-ehead"><span class="mono" id="cpFileName">docker-compose.yml</span><span class="cp-eside"><span class="aside" id="cpLines"></span><button class="btn sm icon" id="cpCopy" type="button" data-tip="Copy The Whole File" aria-label="Copy the whole file"><svg class="ico"><use href="#i-copy"/></svg></button></span></div>
+            <div class="cp-ebody"><pre class="gut" id="cpGut" aria-hidden="true"></pre><div class="cp-code"><pre class="cp-hl" id="cpHl" aria-hidden="true"></pre><textarea id="cpYaml" spellcheck="false" autocomplete="off" wrap="off" aria-label="Compose file"></textarea></div></div>
           </div>
           <div class="cp-drop" id="cpDrop" hidden>
             <svg class="ico"><use href="#i-upload"/></svg>
@@ -396,7 +396,8 @@
   <symbol id="i-archive" viewBox="0 0 24 24"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
   <symbol id="i-chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="0"/><path d="M9 9h6v6H9zM9 1v4M15 1v4M9 19v4M15 19v4M19 9h4M19 15h4M1 9h4M1 15h4"/></symbol>
-  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
   <symbol id="i-popout" viewBox="0 0 24 24"><path d="M14 3h7v7M21 3l-9 9M19 14v7H3V5h7"/></symbol>
   <symbol id="i-max" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></symbol>

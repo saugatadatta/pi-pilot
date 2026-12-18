@@ -298,11 +298,12 @@ $("#btnInstall").onclick = () => {
 };
 $$("#updTabs button").forEach(b => b.onclick = () => { $$("#updTabs button").forEach(x => x.classList.toggle("on", x === b)); UPV.tab = b.dataset.u; renderUpdTab(); });
 function renderAuto(a) {
-  $("#autoRows").innerHTML = `<div><div><b>Install Security Fixes Automatically</b><p>${a.installed ? "unattended-upgrades installs Debian security fixes each night." : "Installs the unattended-upgrades package, which applies Debian security fixes each night."}</p></div>${sw(a.security, 'id="autoSec" aria-label="Automatic security fixes"')}</div>
+  const vendor = /^(Debian|Ubuntu|Raspbian)\b/.exec(INFO.os || "")?.[1] || "";   // whose security fixes these are
+  $("#autoRows").innerHTML = `<div><div><b>Install Security Fixes Automatically</b><p>${a.installed ? `unattended-upgrades installs ${vendor || "the system's"} security fixes each night.` : `Installs the unattended-upgrades package, which applies ${vendor || "the system's"} security fixes each night.`}</p></div>${sw(a.security, 'id="autoSec" aria-label="Automatic security fixes"')}</div>
     <div><div><b>Refresh Package Lists Daily</b><p>apt checks for new versions twice a day so this page stays current.</p></div>${a.daily_timer ? stOk("On") : stOff("Off")}</div>`;
   $("#autoSec").onclick = () => {
     const on = !a.security;
-    confirmDo(on ? "Install Security Fixes Automatically?" : "Stop Automatic Security Fixes?", on ? `<p>${a.installed ? "Turns on" : "Installs and turns on"} unattended-upgrades. Each night it installs security fixes from Debian, never new feature versions.</p><ul><li>A kernel fix still needs a restart, which it never does by itself.</li></ul>` : "<p>Security fixes then wait until you install them here.</p>", on ? "Turn On" : "Turn Off", "btn primary", async () => {
+    confirmDo(on ? "Install Security Fixes Automatically?" : "Stop Automatic Security Fixes?", on ? `<p>${a.installed ? "Turns on" : "Installs and turns on"} unattended-upgrades. Each night it installs security fixes${vendor ? ` from ${vendor}` : ""}, never new feature versions.</p><ul><li>A kernel fix still needs a restart, which it never does by itself.</li></ul>` : "<p>Security fixes then wait until you install them here.</p>", on ? "Turn On" : "Turn Off", "btn primary", async () => {
       const d = await api("/api/updates/auto", { security: on }); if (d.job) followApt(d.job); else { toast("Saved", "ok"); loadUpd(); }
     });
   };
