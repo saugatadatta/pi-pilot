@@ -681,3 +681,65 @@ VIEWS.services = { enter: loadSvcs };
   });
   grip.addEventListener("dblclick", () => { split.classList.remove("sized"); localStorage.removeItem("pp-logh"); });
 })();
+
+// ---------- whole deployments: start, stop, restart, delete, deploy history ----------
+// the four deployment buttons shown beside the "Showing <tag>" chip while one deployment is picked
+function depButtons(name) {
+  const mine = CT.list.filter(x => x.compose === name);
+  if (!mine.length || document.body.classList.contains("ro")) return "";
+  const by = stackBy(mine[0]), hasSelf = mine.some(x => x.name === "pi-pilot" || x.self);
+  const allUp = mine.every(x => x.state === "running"), n = `${mine.length} container${mine.length === 1 ? "" : "s"}`;
+  const selfTip = "It includes Pi Pilot itself, so Pi Pilot can't stop or restart it.";
+  const delWhy = hasSelf ? "It includes Pi Pilot itself." : by === "portainer" ? "Made in Portainer: delete it there, so Portainer keeps track of it." : by !== "pp" ? "Not deployed by Pi Pilot: delete it where it was made." : "";
+  const b = (act, icon, tip, dis, cls = "") => `<button type="button" class="iconbtn nbtn ${cls}" data-dep="${act}" aria-label="${esc(tip)}" data-tip="${esc(tip)}" ${dis ? "disabled" : ""}>${ico(icon)}</button>`;
+  return `<span class="dep-bar">`
+    + (allUp ? b("stop", "stop", hasSelf ? selfTip : `Stop Deployment: stops all ${n} of ${name}`, hasSelf)
+             : b("start", "play", `Start Deployment: starts all ${n} of ${name}`, false))
+    + b("restart", "restart", hasSelf ? selfTip : `Restart Deployment: restarts all ${n} of ${name}`, hasSelf)
+    + b("history", "clock", by === "pp" ? `Deploy History: every deploy of ${name} made in Pi Pilot, with its full log` : "Deploy History: only deployments made in Pi Pilot keep a history", by !== "pp")
+    + b("delete", "trash", delWhy ? `Delete Deployment: ${delWhy}` : `Delete Deployment: removes ${name} and everything it created`, !!delWhy, "danger dep-del")
+    + `</span>`;
+}
+const depQ = n => `project=${encodeURIComponent(n)}`;
+const depList = (t, a) => a.length ? `<h5 class="dep-h">${t}<span>${a.length}</span></h5><ul class="dep-list">${a.map(x => `<li class="mono">${esc(x)}</li>`).join("")}</ul>` : "";
+async function depAction(a, name) {
+  if (a === "history") return depHistory(name);
+  let d; try { d = await api(`/api/compose/stack?${depQ(name)}`); } catch (e) { return toast(e.message, "bad"); }
+  const names = d.containers.map(x => x.name);
+  const go = async act => { const r = await api("/api/compose/stack/action", { project: name, action: act }); toast(`${name}: ${r.count} container${r.count === 1 ? "" : "s"} ${act === "stop" ? "stopped" : act === "start" ? "started" : "restarted"}`, "ok"); loadCts(); };
+  if (a === "start") { try { await go("start"); } catch (e) { toast(e.message, "bad"); } return; }
+  if (a === "stop" || a === "restart") return confirmDo(`${a === "stop" ? "Stop" : "Restart"} ${name}?`,
+    `<p>${a === "stop" ? "Stops" : "Restarts"} every container of this deployment together.${a === "stop" ? " They stay stopped until you start them again, or until Docker or the server restarts if their policy says so." : ""}</p>${depList("Containers", names)}`,
+    a === "stop" ? "Stop All" : "Restart All", "btn primary", () => go(a));
+  if (a === "delete") return dlg({ title: `Delete ${name}?`, ok: "Delete Deployment", cls: "btn solid-danger",
+    html: `<p>Stops and removes everything this deployment created. Pi Pilot's saved compose file for it goes too. Folders on the server (like <span class="mono">/data/${esc(name)}</span>) are never touched.</p>`
+      + depList("Containers", names) + depList("Networks", d.networks)
+      + (d.volumes.length ? depList("Volumes", d.volumes) + `<label class="ack dep-vol"><input type="checkbox" class="ck" id="depVols"> Also delete these volumes. The data in them is lost.</label>` : "")
+      + `<label class="ack"><input type="checkbox" class="ck" data-ack> I understand ${esc(name)} is deleted.</label>`,
+    run: async body => {
+      const vols = !!body.querySelector("#depVols")?.checked;
+      const r = await api("/api/compose/stack/delete", { project: name, volumes: vols });
+      toast(`${name} deleted${r.kept_volumes.length ? ` · ${r.kept_volumes.length} volume${r.kept_volumes.length === 1 ? "" : "s"} kept` : ""}`, "ok");
+      CT.sel.clear(); loadCts();
+    } });
+}
+async function depHistory(name) {
+  let h; try { h = await api(`/api/compose/history?${depQ(name)}`); } catch (e) { return toast(e.message, "bad"); }
+  const pill = s => s === "ok" ? `<span class="st ok">Deployed</span>` : s === "failed" ? `<span class="st bad">Failed</span>` : `<span class="st warn">${esc(fmt.title(s))}</span>`;
+  const rows = h.runs.map((r, i) => `<button type="button" class="dep-run ${i === 0 ? "on" : ""}" data-run="${esc(r.id)}"><b>${esc(r.title)}</b>${pill(r.state)}<small>${fmt.when(r.started)} · ${fmt.dur(r.ended - r.started)}</small></button>`).join("");
+  dlg({ title: `Deploy History · ${name}`, ok: "", cancel: "Close", wide: true,
+    html: h.runs.length ? `<div class="dep-hist"><div class="dep-runs">${rows}</div><div class="dep-logbox"><div class="dep-loghead"><span id="depLogTitle"></span><button type="button" class="iconbtn" id="depCopy" data-tip="Copy this log">${ico("file")}</button></div><pre class="dep-log" id="depLog"></pre></div></div>`
+      : `<p>No deploys from Pi Pilot are recorded for ${esc(name)} yet. Each deploy or redeploy made here keeps its full log, the last 20 per deployment.</p>` });
+  if (!h.runs.length) return;
+  const show = async id => {
+    document.querySelectorAll("#dBody .dep-run").forEach(b => b.classList.toggle("on", b.dataset.run === id));
+    try {
+      const r = await api(`/api/compose/history/log?${depQ(name)}&id=${encodeURIComponent(id)}`);
+      $("#depLogTitle").textContent = `${r.title} · ${fmt.when(r.started)}${r.error ? " · " + r.error : ""}`;
+      $("#depLog").textContent = (r.lines || []).join("\n"); $("#depLog").scrollTop = 1e9;
+    } catch (e) { $("#depLog").textContent = e.message; }
+  };
+  $("#dBody .dep-runs").onclick = e => { const b = e.target.closest("[data-run]"); if (b) show(b.dataset.run); };
+  $("#depCopy").onclick = () => copyText($("#depLog").textContent).then(ok => toast(ok ? "Log copied" : "Couldn't copy", ok ? "ok" : "warn"));
+  show(h.runs[0].id);
+}

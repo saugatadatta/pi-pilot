@@ -135,6 +135,12 @@ class Store:
             os.chmod(p + ".tmp", 0o600)
         os.replace(p + ".tmp", p)
 
+    def drop(self, name):
+        try:
+            os.remove(os.path.join(self.folder, name + ".json"))
+        except OSError:
+            pass
+
 
 from ctx import Proxy  # noqa: E402
 

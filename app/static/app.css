@@ -1192,6 +1192,13 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
 .cp-filter .ptag { margin: 0; }
 .cp-filter button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 2px; display: grid; }
 .cp-filter button svg { width: 14px; height: 14px; }
+.cp-filter .dep-bar { display: inline-flex; gap: 4px; margin-left: 6px; padding-left: 10px; border-left: 1px solid var(--border); }
+.cp-filter .dep-bar .iconbtn.nbtn { width: 28px; height: 28px; padding: 0; display: inline-grid; color: var(--text); border: 1px solid var(--border-2); background: var(--raised); }
+.cp-filter .dep-bar .iconbtn.nbtn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+.cp-filter .dep-bar .iconbtn.dep-del:not(:disabled) { color: var(--bad); }
+.cp-filter .dep-bar .iconbtn.dep-del:hover:not(:disabled) { border-color: var(--bad); }
+.cp-filter .dep-bar .iconbtn:disabled { opacity: .35; }
+.cp-filter .dep-bar .iconbtn.busy .ico { animation: spin 1s linear infinite; }
 .menu button[disabled] { opacity: .45; }
 
 /* ---------- the window: compact, and wider only while there are problems to list ---------- */
@@ -1404,8 +1411,32 @@ body.ro .au-detail .au-sec .switch, body.ro .au-follow .switch, body.ro #auMaste
 /* Containers toolbar icon buttons: Check For Updates spins while it runs */
 .iconbtn.busy .ico { animation: auspin 1s linear infinite; }
 .iconbtn.busy:disabled { opacity: 1; color: var(--accent); }
-#containers .ph .btns > .iconbtn.nbtn { width: 28px; height: 28px; }
-#containers .ph .btns > .iconbtn.nbtn .ico { width: 15px; height: 15px; }
+#containers .ph .btns .ct-tools { display: inline-flex; gap: 8px; }
+#containers .ph .btns .ct-tools > .iconbtn.nbtn { width: 28px; height: 28px; }
+#containers .ph .btns .ct-tools > .iconbtn.nbtn .ico { width: 15px; height: 15px; }
 /* spinners in server pages (the keyframes lived only in the shell's stylesheet, so these stood still) */
 @keyframes spin { to { transform: rotate(360deg); } }
 .cp-spin { display: inline-block; }
+
+/* whole-deployment dialogs and deploy history */
+.dialog h5.dep-h { display: flex; gap: 8px; align-items: center; margin: 14px 0 6px; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-2); }
+.dialog h5.dep-h span { font-weight: 600; color: var(--muted); }
+.dialog ul.dep-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); max-height: 132px; overflow: auto; }
+.dialog ul.dep-list li { padding: 5px 10px; font-size: 12.5px; border-top: 1px solid var(--border); }
+.dialog ul.dep-list li:first-child { border-top: 0; }
+.dep-hist { display: grid; grid-template-columns: 260px minmax(0, 1fr); border: 1px solid var(--border); height: min(62vh, 520px); }
+.dep-runs { overflow: auto; border-right: 1px solid var(--border); }
+.dep-run { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; width: 100%; text-align: left; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); cursor: pointer; font: inherit; }
+.dep-run b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dep-run .st { font-size: 12px; font-weight: 600; }
+.dep-run small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.dep-run:hover { background: var(--hover); }
+.dep-run.on { background: var(--sel); }
+.dep-logbox { display: flex; flex-direction: column; min-width: 0; }
+.dep-loghead { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; color: var(--text-2); }
+.dep-loghead span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dep-log { flex: 1; margin: 0; padding: 10px 12px; overflow: auto; font: 12px/1.55 var(--mono); white-space: pre; background: var(--raised); color: var(--text); }
+@media (max-width: 760px) {
+  .dep-hist { grid-template-columns: 1fr; grid-template-rows: 150px minmax(0, 1fr); height: 68vh; }
+  .dep-runs { border-right: 0; border-bottom: 1px solid var(--border); }
+}

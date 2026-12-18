@@ -31,13 +31,23 @@ let tagsSeeded = false;
 const seedTags = () => { if (tagsSeeded || !CT.list.length) return; tagsSeeded = true; [...new Set(CT.list.map(c => c.compose).filter(Boolean))].sort().forEach(tagIndex); };
 function filterChip() {
   const f = $("#cpFilter"); f.hidden = !CT.stack;
-  f.innerHTML = CT.stack ? `<span>Showing</span>${tagHtml(CT.stack, stackBy(CT.list.find(c => c.compose === CT.stack) || {}))}<button id="cpUnfilter" aria-label="Show all containers" data-tip="Show all containers">${ico("x")}</button>` : "";
+  const html = CT.stack ? `<span>Showing</span>${tagHtml(CT.stack, stackBy(CT.list.find(c => c.compose === CT.stack) || {}))}<button id="cpUnfilter" aria-label="Show all containers" data-tip="Show all containers">${ico("x")}</button>${depButtons(CT.stack)}` : "";
+  if (f.dataset.html !== html) { f.dataset.html = html; f.innerHTML = html; }
 }
 $("#ctBody").addEventListener("click", e => {
   const t = e.target.closest("[data-tag]"); if (!t) return;
   e.stopPropagation(); CT.stack = t.dataset.tag; filterChip(); renderCts();
 }, true);
-$("#cpFilter").addEventListener("click", e => { if (e.target.closest("#cpUnfilter")) { CT.stack = null; filterChip(); renderCts(); } });
+$("#cpFilter").addEventListener("click", async e => {
+  if (e.target.closest("#cpUnfilter")) { CT.stack = null; filterChip(); renderCts(); return; }
+  const b = e.target.closest("[data-dep]"); if (!b || b.disabled || !CT.stack) return;
+  if (b.dataset.dep === "start") {
+    b.disabled = true; b.classList.add("busy");
+    try { await depAction("start", CT.stack); } finally { b.classList.remove("busy"); b.disabled = false; }
+    return;
+  }
+  depAction(b.dataset.dep, CT.stack);
+});
 // keep tags seeded and the chip right whenever the list redraws
 const _renderCts = renderCts;
 renderCts = function () { seedTags(); if (CT.stack && !CT.list.some(c => c.compose === CT.stack)) CT.stack = null; filterChip(); _renderCts(); };

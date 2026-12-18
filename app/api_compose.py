@@ -4,6 +4,7 @@ The work on the server is done by compose_remote.py; this side turns its finding
 plain words with line numbers, and runs the deploy steps with live output."""
 import asyncio
 import json
+import logging
 import os
 import posixpath
 import re
@@ -13,7 +14,8 @@ import imgcheck
 from host import host, q, HostError
 from api_docker import pull_one
 from ctx import current
-from jobs import jobs
+from jobs import jobs, store
+from autoupd import SELF_ID
 from web import HTTPError, json_response
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -22,6 +24,7 @@ ENV_RX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 MAX_YAML = 96 * 1024
 OVERRIDE = "pi-pilot.labels.yml"
 LABEL = "io.pi-pilot.stack"
+log = logging.getLogger("pipilot.compose")
 STEPS = ["Check File", "Save To Server", "Pull Images", "Networks And Volumes", "Start Containers", "Wait Until Running"]
 
 
@@ -67,6 +70,61 @@ async def projects():
         d["by"] = "pp" if d["pp"] else ("portainer" if portainer and d["dir"].startswith("/data/compose/") else "compose")
     return out
 
+
+# ---------------- deploy history (kept in Pi Pilot's own store, per server) ----------------
+HIST_KEEP, HIST_LINES = 20, 4000
+
+
+def _hkey(name):
+    return f"deploys-{name}"
+
+
+def save_history(job, name, state, error=None, extra=None):
+    lines = list(job.lines[-HIST_LINES:]) + ([extra] if extra else [])
+    rec = {"id": job.id, "title": job.title, "state": state, "error": error, "started": job.started,
+           "ended": time.time(), "mode": (job.meta or {}).get("mode"), "lines": lines}
+    try:
+        h = [x for x in (store.get(_hkey(name)) or []) if x.get("id") != job.id]
+        h.insert(0, rec)
+        store.put(_hkey(name), h[:HIST_KEEP], private=True)
+    except Exception:  # noqa: BLE001  (history must never break a deploy)
+        pass
+
+
+async def deploy_saved(job, name, yml, env, p, opts):
+    try:
+        res = await do_deploy(job, name, yml, env, p, opts)
+    except asyncio.CancelledError:
+        save_history(job, name, "cancelled", "Cancelled")
+        raise
+    except Exception as e:  # noqa: BLE001
+        save_history(job, name, "failed", str(e), f"Error: {e}")
+        raise
+    save_history(job, name, "ok")
+    return res
+
+
+# ---------------- whole deployments: stop, start, restart, delete ----------------
+async def _stack(name):
+    p = (await projects()).get(name)
+    if not p:
+        raise HTTPError(404, f"No deployment called {name} on this server")
+    f = f"label=com.docker.compose.project={name}"
+    r = await host.run(f"docker ps -a --filter {q(f)} --format '{{{{.ID}}}}\t{{{{.Names}}}}\t{{{{.State}}}}'; echo '--'; "
+                       f"docker network ls --filter {q(f)} --format '{{{{.Name}}}}'; echo '--'; "
+                       f"docker volume ls --filter {q(f)} --format '{{{{.Name}}}}'", timeout=30)
+    parts = (r.out + "\n").split("--\n")
+    cts = [dict(zip(("id", "name", "state"), ln.split("\t"))) for ln in parts[0].splitlines() if ln.count("\t") == 2]
+    nets = [x for x in (parts[1] if len(parts) > 1 else "").split() if x]
+    vols = [x for x in (parts[2] if len(parts) > 2 else "").split() if x]
+    self_in = any(c["name"] == "pi-pilot" or (SELF_ID and SELF_ID.startswith(c["id"][:12])) for c in cts)
+    return p, cts, nets, vols, self_in
+
+
+def _stack_view(name, p, cts, nets, vols, self_in):
+    return {"name": name, "by": p["by"], "dir": p["dir"], "containers": cts, "networks": nets, "volumes": vols,
+            "self": self_in, "deletable": p["by"] == "pp" and not self_in,
+            "running": sum(1 for c in cts if c["state"] in ("running", "paused", "restarting"))}
 
 # ---------------- YAML line finder (block style, enough to point at the right line) ----------------
 def _ind(s):
@@ -449,6 +507,79 @@ SYSTEM_DIRS = ("/proc", "/sys", "/dev", "/boot", "/etc", "/usr", "/bin", "/sbin"
 
 
 def register(app):
+    @app.route("GET", "/api/compose/stack")
+    async def stack_info(req):
+        name = (req.query.get("project") or "").strip()
+        return json_response(_stack_view(name, *(await _stack(name))))
+
+    @app.route("POST", "/api/compose/stack/action")
+    async def stack_action(req):
+        b = await req.json()
+        name, act = str(b.get("project", "")).strip(), b.get("action")
+        if act not in ("stop", "start", "restart"):
+            raise HTTPError(400, "Unknown action")
+        p, cts, nets, vols, self_in = await _stack(name)
+        if self_in and act in ("stop", "restart"):
+            raise HTTPError(403, "This deployment includes Pi Pilot itself. Stopping it would switch Pi Pilot off.")
+        if not cts:
+            raise HTTPError(409, f"{name} has no containers")
+        ids = " ".join(q(c["id"]) for c in cts)
+        r = await host.run(f"docker {act} {ids}", timeout=240)
+        if not r.ok:
+            raise HTTPError(400, (r.err or r.out).strip()[:400] or f"Docker couldn't {act} {name}")
+        log.info("%s %s deployment %s on %s", req.user, act, name, current().name)
+        return json_response({"ok": True, "count": len(cts)})
+
+    @app.route("POST", "/api/compose/stack/delete")
+    async def stack_delete(req):
+        b = await req.json()
+        name, with_vols = str(b.get("project", "")).strip(), bool(b.get("volumes"))
+        if not NAME_RX.match(name):
+            raise HTTPError(400, "Unknown deployment")
+        p, cts, nets, vols, self_in = await _stack(name)
+        if self_in:
+            raise HTTPError(403, "This deployment includes Pi Pilot itself, so Pi Pilot can't delete it.")
+        if p["by"] != "pp":
+            raise HTTPError(403, "Only deployments made in Pi Pilot can be deleted here. Delete it where it was made"
+                                 + (" (Portainer)." if p["by"] == "portainer" else "."))
+        home = (await host.run("printf %s \"$HOME\"", timeout=10)).out.strip()
+        files = p["files"] or [posixpath.join(p["dir"], "docker-compose.yml")]
+        base = f"cd {q(p['dir'])} && docker compose -p {q(name)} " + " ".join(f"-f {q(f)}" for f in files)
+        r = await host.run(base + " down --remove-orphans" + (" -v" if with_vols else "") + " 2>&1", timeout=300)
+        out = [ln.strip() for ln in r.out.splitlines() if ln.strip()]
+        if not r.ok:
+            raise HTTPError(400, (out[-1] if out else "Docker Compose couldn't remove it")[:400])
+        left = (await host.run(f"docker ps -aq --filter {q('label=com.docker.compose.project=' + name)}", timeout=20)).out.split()
+        removed_dir = False
+        std = f"{home}/pi-pilot/stacks/{name}" if home else ""
+        if std and posixpath.normpath(p["dir"]) == std and not left:
+            removed_dir = (await host.run(f"rm -rf -- {q(std)}", timeout=30)).ok
+        try:
+            store.drop(_hkey(name))
+        except Exception:  # noqa: BLE001
+            pass
+        log.info("%s deleted deployment %s on %s (volumes %s)", req.user, name, current().name, "deleted" if with_vols else "kept")
+        return json_response({"ok": True, "log": out[-40:], "containers": len(cts), "networks": nets,
+                              "volumes": vols if with_vols else [], "kept_volumes": [] if with_vols else vols,
+                              "removed_dir": removed_dir, "dir": p["dir"]})
+
+    @app.route("GET", "/api/compose/history")
+    async def history(req):
+        name = (req.query.get("project") or "").strip()
+        if not NAME_RX.match(name):
+            raise HTTPError(400, "Unknown deployment")
+        h = store.get(_hkey(name)) or []
+        return json_response({"name": name, "runs": [{k: v for k, v in x.items() if k != "lines"} | {"lines_n": len(x.get("lines") or [])} for x in h]})
+
+    @app.route("GET", "/api/compose/history/log")
+    async def history_log(req):
+        name, rid = (req.query.get("project") or "").strip(), req.query.get("id") or ""
+        if not NAME_RX.match(name):
+            raise HTTPError(400, "Unknown deployment")
+        rec = next((x for x in (store.get(_hkey(name)) or []) if x.get("id") == rid), None)
+        if not rec:
+            raise HTTPError(404, "That run is no longer kept")
+        return json_response(rec)
     @app.route("GET", "/api/compose/projects")
     async def list_projects(req):
         return json_response({"projects": {k: {"by": v["by"], "containers": v["containers"]} for k, v in (await projects()).items()}})
@@ -500,7 +631,7 @@ def register(app):
             raise HTTPError(400, "Give the deployment a name first")
         p = await target(name, mode)
         opts = {"pull": b.get("pull", True) is not False, "wait": b.get("wait", True) is not False, "orphans": bool(b.get("orphans"))}
-        job = jobs.start("compose", f"{'Redeploy' if p else 'Deploy'} {name}", lambda j: do_deploy(j, name, yml, env, p, opts),
+        job = jobs.start("compose", f"{'Redeploy' if p else 'Deploy'} {name}", lambda j: deploy_saved(j, name, yml, env, p, opts),
                          meta={"name": name, "mode": mode, "steps": STEPS}, unique=False)
         return json_response({"job": job.id})
 
