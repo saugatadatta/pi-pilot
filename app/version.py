@@ -2,7 +2,7 @@
 import os
 import platform
 
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 LICENSE = "MIT"
 REPO = "https://github.com/saugatadatta/pi-pilot"
 # the commit the image was built from (set by the image build); empty when run from a checkout
