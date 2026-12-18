@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import mimetypes
+import hashlib
 import os
 import re
 import time
@@ -22,6 +23,7 @@ SEC_HEADERS = {
     # no-transform: proxies such as Cloudflare must not add their own scripts (the CSP above would block them anyway)
     "Cache-Control": "no-store, no-transform",
 }
+ASSET_RX = re.compile(rb'((?:src|href)="/[A-Za-z0-9_./-]+\.(?:js|css))"')
 PAGES = {"/": "/shell.html", "": "/shell.html", "/app": "/index.html", "/login": "/login.html",
          "/index.html": "/404", "/shell.html": "/404", "/login.html": "/404"}
 PUBLIC = ("/login", "/login.js", "/login.css", "/app.css", "/favicon.svg", "/theme.js")
@@ -197,6 +199,18 @@ class App:
             raise HTTPError(405, "Method not allowed")
         raise HTTPError(404, "Not found")
 
+    def asset_version(self):
+        """A short hash of every script and style the pages use, worked out once per start."""
+        if not getattr(self, "_assets_v", None):
+            h = hashlib.sha1()
+            for base, _, files in sorted(os.walk(self.static_dir)):
+                for fn in sorted(files):
+                    if fn.endswith((".js", ".css")):
+                        with open(os.path.join(base, fn), "rb") as f:
+                            h.update(fn.encode() + f.read())
+            self._assets_v = h.hexdigest()[:10].encode()
+        return self._assets_v
+
     def static(self, path):
         path = PAGES.get(path, path)
         full = os.path.realpath(os.path.join(self.static_dir, path.lstrip("/")))
@@ -205,6 +219,9 @@ class App:
             raise HTTPError(404, "Not found")
         with open(full, "rb") as f:
             data = f.read()
+        if full.endswith(".html"):
+            # links to scripts and styles carry a version, so an update is never served from a cache in between
+            data = ASSET_RX.sub(lambda m: m.group(1) + b"?v=" + self.asset_version() + b'"', data)
         ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript",):
             ctype += "; charset=utf-8"
