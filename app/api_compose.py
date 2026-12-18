@@ -135,10 +135,30 @@ async def _net_users(nets, mine):
     return out
 
 
+_CLAIMED = set()   # (server, deployment) pairs a request is working on right now, before or while its job runs
+
+
 def _busy(name):
     j = next((j for j in jobs.jobs.values() if j.kind == "compose" and j.state == "running" and (j.meta or {}).get("name") == name), None)
     if j:
         raise HTTPError(409, f"{j.title} is still running. Wait for it to finish, then try again.")
+    if (current().id, name) in _CLAIMED:
+        raise HTTPError(409, f"Something else is already being done to {name}. Wait for it to finish, then try again.")
+
+
+class _claim:
+    """Holds a deployment for the length of one request. Checked and taken with no await in between, so two requests
+    that arrive together can't both get through; a deploy's own job takes over the hold once it is running."""
+    def __init__(self, name):
+        self.key = (current().id, name)
+        _busy(name)
+        _CLAIMED.add(self.key)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        _CLAIMED.discard(self.key)
 
 
 def _stack_view(name, p, cts, nets, vols, self_in, shared=None):
@@ -375,7 +395,8 @@ def explain(text, i, name):
                    why="Docker would create it owned by root, and many images can't write to a root-owned folder. Create it first so it belongs to your user."
                        + (" Its parent folder needs admin rights, so Pi Pilot creates it with sudo and then hands it to your user." if i.get("sudo") else "")
                        + _runs_as(i),
-                   fix={"type": "mkdir", "path": i["path"], "label": "Create The Folder"})
+                   fix={"type": "mkdir", "path": i["path"], "label": "Create The Folder",
+                        **({"owner": f"{i['uid']}:{i['gid']}"} if i.get("runs_as") else {})})
     elif c == "vol_perm":
         out.update(line=key_line(text, ["services", svc, "user"]), title=f"{svc} may not be able to write to volume {i['vol']}",
                    why=f"{svc} runs as user {i['user']}, but a new volume starts out owned by root, unless the image already has "
@@ -396,7 +417,8 @@ def explain(text, i, name):
                    why="This mount is written in the long form, which doesn't create missing folders: Docker would refuse to start "
                        f"{svc}. Create it first." + (" Its parent needs admin rights, so Pi Pilot creates it with sudo and hands it to your user." if i.get("sudo") else "")
                        + _runs_as(i),
-                   fix={"type": "mkdir", "path": i["path"], "label": "Create The Folder"})
+                   fix={"type": "mkdir", "path": i["path"], "label": "Create The Folder",
+                        **({"owner": f"{i['uid']}:{i['gid']}"} if i.get("runs_as") else {})})
     elif c == "save":
         out.update(title="Pi Pilot can't save the file there", why=f"{i['path']} isn't writable by the user Pi Pilot signs in as, so the file can't be written.")
     elif c == "img_missing":
@@ -420,9 +442,7 @@ def explain(text, i, name):
 def _runs_as(i):
     if not i.get("runs_as"):
         return ""
-    return (f" Note: {i['runs_svc']} runs as user {i['runs_as']}, but the folder will belong to the user Pi Pilot signs in as "
-            f"(uid {i['me']}), so {i['runs_svc']} may still not be able to write to it. Change its owner after creating it "
-            f"(chown {i['runs_as']} {i['path']}).")
+    return f" {i['runs_svc']} runs as user {i['runs_as']}, so Pi Pilot creates the folder owned by that user, and {i['runs_svc']} can write to it."
 
 
 PASSED = [("docker", "Docker Compose file check"), ("port", "Ports free on the server"), ("cname", "Container names free"),
@@ -542,18 +562,18 @@ def register(app):
         name, act = str(b.get("project", "")).strip(), b.get("action")
         if act not in ("stop", "start", "restart"):
             raise HTTPError(400, "Unknown action")
-        _busy(name)
-        p, cts, nets, vols, self_in = await _stack(name)
-        if self_in and act in ("stop", "restart"):
-            raise HTTPError(403, "This deployment includes Pi Pilot itself. Stopping it would switch Pi Pilot off.")
-        if not cts:
-            raise HTTPError(409, f"{name} has no containers")
-        ids = " ".join(q(c["id"]) for c in cts)
-        r = await host.run(f"docker {act} {ids}", timeout=240)
-        if not r.ok:
-            raise HTTPError(400, (r.err or r.out).strip()[:400] or f"Docker couldn't {act} {name}")
-        log.info("%s %s deployment %s on %s", req.user, act, name, current().name)
-        return json_response({"ok": True, "count": len(cts)})
+        with _claim(name):
+            p, cts, nets, vols, self_in = await _stack(name)
+            if self_in and act in ("stop", "restart"):
+                raise HTTPError(403, "This deployment includes Pi Pilot itself. Stopping it would switch Pi Pilot off.")
+            if not cts:
+                raise HTTPError(409, f"{name} has no containers")
+            ids = " ".join(q(c["id"]) for c in cts)
+            r = await host.run(f"docker {act} {ids}", timeout=240)
+            if not r.ok:
+                raise HTTPError(400, (r.err or r.out).strip()[:400] or f"Docker couldn't {act} {name}")
+            log.info("%s %s deployment %s on %s", req.user, act, name, current().name)
+            return json_response({"ok": True, "count": len(cts)})
 
     @app.route("POST", "/api/compose/stack/delete")
     async def stack_delete(req):
@@ -561,36 +581,36 @@ def register(app):
         name, with_vols = str(b.get("project", "")).strip(), bool(b.get("volumes"))
         if not NAME_RX.match(name):
             raise HTTPError(400, "Unknown deployment")
-        _busy(name)
-        p, cts, nets, vols, self_in = await _stack(name)
-        if self_in:
-            raise HTTPError(403, "This deployment includes Pi Pilot itself, so Pi Pilot can't delete it.")
-        if p["by"] != "pp":
-            raise HTTPError(403, "Only deployments made in Pi Pilot can be deleted here. Delete it where it was made"
-                                 + (" (Portainer)." if p["by"] == "portainer" else "."))
-        home = (await host.run("printf %s \"$HOME\"", timeout=10)).out.strip()
-        files = p["files"] or [posixpath.join(p["dir"], "docker-compose.yml")]
-        base = f"cd {q(p['dir'])} && docker compose -p {q(name)} " + " ".join(f"-f {q(f)}" for f in files)
-        r = await host.run(base + " down --remove-orphans" + (" -v" if with_vols else "") + " 2>&1", timeout=300)
-        out = [ln.strip() for ln in r.out.splitlines() if ln.strip()]
-        if not r.ok:
-            raise HTTPError(400, (out[-1] if out else "Docker Compose couldn't remove it")[:400])
-        left = (await host.run(f"docker ps -aq --filter {q('label=com.docker.compose.project=' + name)}", timeout=20)).out.split()
-        still = (await host.run(f"docker network ls --format '{{{{.Name}}}}' --filter {q('label=com.docker.compose.project=' + name)}", timeout=20)).out.split()
-        kept_nets = await _net_users(still, set())
-        removed_dir, kept_dir = False, ""
-        std = f"{home}/pi-pilot/stacks/{name}" if home else ""
-        if std and posixpath.normpath(p["dir"]) == std and not left:
-            removed_dir = await _tidy_dir(std, posixpath.basename(files[0]))
-            kept_dir = "" if removed_dir else std
-        try:
-            store.drop(_hkey(name))
-        except Exception:  # noqa: BLE001
-            pass
-        log.info("%s deleted deployment %s on %s (volumes %s)", req.user, name, current().name, "deleted" if with_vols else "kept")
-        return json_response({"ok": True, "log": out[-40:], "containers": len(cts), "networks": nets,
-                              "volumes": vols if with_vols else [], "kept_volumes": [] if with_vols else vols,
-                              "removed_dir": removed_dir, "kept_dir": kept_dir, "dir": p["dir"], "kept_networks": kept_nets})
+        with _claim(name):
+            p, cts, nets, vols, self_in = await _stack(name)
+            if self_in:
+                raise HTTPError(403, "This deployment includes Pi Pilot itself, so Pi Pilot can't delete it.")
+            if p["by"] != "pp":
+                raise HTTPError(403, "Only deployments made in Pi Pilot can be deleted here. Delete it where it was made"
+                                     + (" (Portainer)." if p["by"] == "portainer" else "."))
+            home = (await host.run("printf %s \"$HOME\"", timeout=10)).out.strip()
+            files = p["files"] or [posixpath.join(p["dir"], "docker-compose.yml")]
+            base = f"cd {q(p['dir'])} && docker compose -p {q(name)} " + " ".join(f"-f {q(f)}" for f in files)
+            r = await host.run(base + " down --remove-orphans" + (" -v" if with_vols else "") + " 2>&1", timeout=300)
+            out = [ln.strip() for ln in r.out.splitlines() if ln.strip()]
+            if not r.ok:
+                raise HTTPError(400, (out[-1] if out else "Docker Compose couldn't remove it")[:400])
+            left = (await host.run(f"docker ps -aq --filter {q('label=com.docker.compose.project=' + name)}", timeout=20)).out.split()
+            still = (await host.run(f"docker network ls --format '{{{{.Name}}}}' --filter {q('label=com.docker.compose.project=' + name)}", timeout=20)).out.split()
+            kept_nets = await _net_users(still, set())
+            removed_dir, kept_dir = False, ""
+            std = f"{home}/pi-pilot/stacks/{name}" if home else ""
+            if std and posixpath.normpath(p["dir"]) == std and not left:
+                removed_dir = await _tidy_dir(std, posixpath.basename(files[0]))
+                kept_dir = "" if removed_dir else std
+            try:
+                store.drop(_hkey(name))
+            except Exception:  # noqa: BLE001
+                pass
+            log.info("%s deleted deployment %s on %s (volumes %s)", req.user, name, current().name, "deleted" if with_vols else "kept")
+            return json_response({"ok": True, "log": out[-40:], "containers": len(cts), "networks": nets,
+                                  "volumes": vols if with_vols else [], "kept_volumes": [] if with_vols else vols,
+                                  "removed_dir": removed_dir, "kept_dir": kept_dir, "dir": p["dir"], "kept_networks": kept_nets})
 
     @app.route("GET", "/api/compose/history")
     async def history(req):
@@ -632,9 +652,27 @@ def register(app):
 
     @app.route("POST", "/api/compose/mkdir")
     async def mkdir(req):
-        path = str((await req.json()).get("path") or "")
+        b = await req.json()
+        path, owner = str(b.get("path") or ""), str(b.get("owner") or "")
         if not path.startswith("/") or ".." in path.split("/") or "\x00" in path or len(path) > 400:
             raise HTTPError(400, "Give a full folder path")
+        if owner and not re.fullmatch(r"[1-9]\d{0,9}:\d{1,10}", owner):
+            raise HTTPError(400, "The owner must be a user number and group number, like 1000:1000")
+        existed = (await host.run(f"[ -e {q(path)} ] && echo Y || echo N", timeout=10)).out.strip() == "Y"
+        if existed:
+            # already there: nothing is changed, and a folder that exists is never given to another user
+            if owner:
+                raise HTTPError(409, f"{path} already exists, so Pi Pilot leaves its owner as it is")
+            return json_response({"ok": True, "existed": True})
+
+        async def hand_over(res):
+            # the service runs as its own user: the new (last) folder becomes theirs, so the container can write to it
+            if owner:
+                rc = await host.run(f"chown {q(owner)} {q(path)}", sudo=True, timeout=20)
+                if rc.rc != 0:
+                    raise HTTPError(409, f"Created {path}, but couldn't give it to user {owner}: {(rc.err or rc.out).strip()[:160] or 'sudo was refused'}")
+                res["owner"] = owner
+            return json_response(res)
         r = await remote({"do": "mkdir", "path": path}, timeout=20)
         if r.get("error") and "ermission" in r["error"]:
             # the parent belongs to root (e.g. /data): create it with sudo, then hand it to the user Pi Pilot signs in as
@@ -647,10 +685,10 @@ def register(app):
                                 f"for x; do install -d -o {q(u)} -g {q(g)} -m 755 \"$x\" || exit 1; done", sudo=True, timeout=20)
             if rs.rc != 0:
                 raise HTTPError(409, f"Couldn't create {path}: {(rs.err or rs.out).strip()[:200] or 'sudo was refused'}")
-            return json_response({"ok": True, "sudo": True})
+            return await hand_over({"ok": True, "sudo": True})
         if r.get("error"):
             raise HTTPError(409, r["error"])
-        return json_response({"ok": True})
+        return await hand_over({"ok": True})
 
     @app.route("POST", "/api/compose/deploy")
     async def deploy(req):
@@ -660,12 +698,12 @@ def register(app):
             raise HTTPError(400, "Give the deployment a name first")
         if not NAME_RX.match(name):
             raise HTTPError(400, "This name can't be used: use lowercase letters, numbers, - and _, starting with a letter or number")
-        _busy(name)
-        p = await target(name, mode)
-        opts = {"pull": b.get("pull", True) is not False, "wait": b.get("wait", True) is not False, "orphans": bool(b.get("orphans"))}
-        job = jobs.start("compose", f"{'Redeploy' if p else 'Deploy'} {name}", lambda j: deploy_saved(j, name, yml, env, p, opts),
-                         meta={"name": name, "mode": mode, "steps": STEPS}, unique=False)
-        return json_response({"job": job.id})
+        with _claim(name):
+            p = await target(name, mode)
+            opts = {"pull": b.get("pull", True) is not False, "wait": b.get("wait", True) is not False, "orphans": bool(b.get("orphans"))}
+            job = jobs.start("compose", f"{'Redeploy' if p else 'Deploy'} {name}", lambda j: deploy_saved(j, name, yml, env, p, opts),
+                             meta={"name": name, "mode": mode, "steps": STEPS}, unique=False)
+            return json_response({"job": job.id})
 
 
 async def stream_cmd(job, cmd, on_line=None, timeout=900):

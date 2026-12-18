@@ -220,7 +220,7 @@ async function cpApplyFix(f) {
   else if (f.type === "tabs") { $("#cpYaml").value = $("#cpYaml").value.replace(/\t/g, "  "); return; }
   else if (f.type === "name") { $("#cpName").value = f.value; cpNameTag(); return; }
   else if (f.type === "env") { cpPane("env"); const r = cpAddEnv(f.name, ""); r.classList.add("flash"); setTimeout(() => { r.children[1].focus(); r.classList.remove("flash"); }, 60); if (cpNarrow()) cpSide(false); return "nocheck"; }
-  else if (f.type === "mkdir") { const r = await api("/api/compose/mkdir", { path: f.path }); toast(`Created ${f.path}${r.sudo ? " with sudo, owned by your user" : ""}`, "ok"); return; }
+  else if (f.type === "mkdir") { const r = await api("/api/compose/mkdir", { path: f.path, owner: f.owner || "" }); toast(r.existed ? `${f.path} is already there` : `Created ${f.path}${r.owner ? `, owned by user ${r.owner}` : r.sudo ? " with sudo, owned by your user" : ""}`, "ok"); return; }
   $("#cpYaml").value = L.join("\n");
 }
 $("#cpIssues").addEventListener("click", async e => {

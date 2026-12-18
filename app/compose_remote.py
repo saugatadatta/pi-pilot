@@ -557,7 +557,7 @@ def act_check(a):
                     elif uid != me:
                         for i in issues:
                             if i.get("code") in ("dir", "dir_needed") and i.get("path") == src:
-                                i.update(runs_as=u, runs_svc=sn, me=me)
+                                i.update(runs_as=u, runs_svc=sn, me=me, uid=uid, gid=gid if gid is not None else uid)
         # where the file goes
         if mode == "new":
             base = STACKS
