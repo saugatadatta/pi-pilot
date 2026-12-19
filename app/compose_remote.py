@@ -245,6 +245,8 @@ def _net_checks(cfg, name, cts, issues, old=None):
     import ipaddress as _ip
     mine_ct = {c["name"] for c in cts if c["project"] in (name, old)}
     nets = _net_info()
+    # a rename takes the old deployment down first, which removes its networks: their bridges and subnets free up
+    gone = {nn for nn, x in nets.items() if old and x.get("project") == old}
     bridges = {x.get("ifname") for x in nets.values() if x.get("ifname")}
     routes = [(i, n) for i, n in _host_routes() if i not in bridges]      # Docker's own bridges, custom names included
     rc, out, _ = _run(["docker", "info", "--format", "{{json .Plugins.Network}}|{{.Swarm.LocalNodeState}}"], 30)
@@ -285,7 +287,7 @@ def _net_checks(cfg, name, cts, issues, old=None):
                 issues.append({"code": "net_ifname_bad", "kind": "bad", "net": key, "ifname": ifn, "to": _re.sub(r"[^A-Za-z0-9_.-]", "", ifn)[:15]})
             else:
                 owner = next((nn for nn, x in nets.items() if x.get("ifname") == ifn), None)
-                if (owner and owner != real) or (not owner and ifn in ifaces):
+                if (owner and owner != real and owner not in gone) or (not owner and ifn in ifaces):
                     alt = next(("%s%d" % (ifn[:14], i) for i in range(2, 10) if ("%s%d" % (ifn[:14], i)) not in ifaces
                                 and not any(x.get("ifname") == "%s%d" % (ifn[:14], i) for x in nets.values())), None)
                     issues.append({"code": "net_ifname_used", "kind": "bad", "net": key, "ifname": ifn, "owner": owner or "", "to": alt})
@@ -323,8 +325,8 @@ def _net_checks(cfg, name, cts, issues, old=None):
                 except ValueError:
                     issues.append({"code": "net_range", "kind": "bad", "net": key, "range": rg, "subnet": str(sn)})
             # clashes: other Docker networks, the server's own networks, and other networks in this file
-            taken = [_ip.ip_network(x, strict=False) for nn, x2 in nets.items() if nn != real for x in x2["subnets"]] + [r for _, r in routes]
-            other = next((nn for nn, x2 in nets.items() if nn != real for x in x2["subnets"]
+            taken = [_ip.ip_network(x, strict=False) for nn, x2 in nets.items() if nn != real and nn not in gone for x in x2["subnets"]] + [r for _, r in routes]
+            other = next((nn for nn, x2 in nets.items() if nn != real and nn not in gone for x in x2["subnets"]
                           if _ip.ip_network(x, strict=False).version == sn.version and _ip.ip_network(x, strict=False).overlaps(sn)), None)
             route = next(((i, r) for i, r in routes if r.version == sn.version and r.overlaps(sn)), None)
             twin = next((k2 for k2, w2 in want.items() if k2 != key for x in w2["subnets"] if x.version == sn.version and x.overlaps(sn)), None)
