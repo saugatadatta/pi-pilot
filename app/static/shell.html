@@ -42,6 +42,7 @@
       <button class="on" data-sec="s-servers"><svg class="ico"><use href="#i-server"/></svg><span>Servers</span><span class="cnt" id="cntServers"></span></button>
       <button data-sec="s-key" class="admin-only"><svg class="ico"><use href="#i-key"/></svg><span>Sign-In Key</span></button>
       <button data-sec="s-watch"><svg class="ico"><use href="#i-activity"/></svg><span>Monitoring</span></button>
+      <button data-sec="s-time" class="admin-only"><svg class="ico"><use href="#i-clock"/></svg><span>Time</span></button>
       <button data-sec="s-mail" class="admin-only"><svg class="ico"><use href="#i-mail"/></svg><span>Email</span></button>
       <button data-sec="s-tg" class="admin-only"><svg class="ico"><use href="#i-send"/></svg><span>Telegram</span></button>
       <button data-sec="s-alerts" class="admin-only"><svg class="ico"><use href="#i-bell"/></svg><span>Alerts</span></button>
@@ -76,6 +77,11 @@
           <div><span><b>Health Checks</b><small>Disk, memory, temperature, updates, failed services, containers.</small></span><button class="select" data-set="health_min"></button></div>
           <div><span><b>Open The Same Tabs Next Time</b><small>The servers you had open on this device.</small></span><button class="switch" role="switch" aria-checked="true" aria-label="Reopen tabs" id="reopenSw"></button></div>
         </div>
+      </div>
+
+      <div class="panel admin-only" id="s-time">
+        <div class="ph"><h3>Time And Schedules</h3><span class="aside">Which Clock Runs What</span></div>
+        <div class="rows timerows" id="timeRows"></div>
       </div>
 
       <div class="panel admin-only" id="s-mail">

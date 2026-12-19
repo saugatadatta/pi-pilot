@@ -19,6 +19,7 @@ from ctx import current
 from host import host, q, with_arg
 from jobs import jobs, store
 from web import HTTPError, json_response
+import sclock
 
 log = logging.getLogger("pipilot")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -382,7 +383,9 @@ async def tick():
             store.drop("au_wait")
             start_run([_item(n, effective(cfg, n)) for n in w.get("names", []) if NAME_RX.match(n)], "schedule", cfg)
             return
-    now = dt.datetime.now()
+    now = await sclock.now()            # the server's own clock (or Pi Pilot's, if chosen in App Settings → Time)
+    if now is None:
+        return
     stamp = now.strftime("%Y%m%d%H%M")
     if store.get("au_tick") == stamp:
         return

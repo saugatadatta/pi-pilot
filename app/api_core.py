@@ -4,6 +4,7 @@ import json
 import re
 import time
 
+from ctx import current
 from host import host, q, HostError, mask_cmd
 from jobs import store, appstore
 from live import live
@@ -210,6 +211,24 @@ def register(app):
     @app.route("GET", "/api/perfinfo")
     async def perfinfo(req):
         return json_response(await perf_info())
+
+    @app.route("GET", "/api/clock")
+    async def clock(req):
+        """The server's own clock: what time it is there, and in which zone."""
+        import sclock
+        r = await host.run("date '+%s %z %Z'", timeout=10)
+        epoch, z, abbr = (r.out.split() + ["", "", ""])[:3]
+        d = await device_info()
+        return json_response({"epoch": int(epoch or 0), "z": z, "abbr": abbr, "tz": d.get("tz") or "", "ntp": d.get("ntp") == "yes",
+                              "name": current().name, "by": "server" if sclock.by_server() else "pp", "pp": sclock.own()})
+
+    @app.route("GET", "/api/app/clock")
+    async def app_clock(req):
+        """Pi Pilot's own clock (the container's), which its schedules use."""
+        import os as _os
+        import sclock
+        return json_response({"epoch": int(time.time()), **sclock.own(), "container": _os.path.exists("/.dockerenv"),
+                              "by": "server" if sclock.by_server() else "pp"})
 
     @app.route("GET", "/api/info")
     async def info(req):

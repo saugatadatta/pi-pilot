@@ -462,7 +462,7 @@ async def remove_app_key(s):
 
 # ---------------- API ----------------
 def _settings():
-    d = {"watch_rate": 5, "open_rate": 1, "health_min": 3, "reconnect_min": 1, "reopen_tabs": True}
+    d = {"watch_rate": 5, "open_rate": 1, "health_min": 3, "reconnect_min": 1, "reopen_tabs": True, "sched_clock": "server"}
     d.update(appstore.get("app_settings") or {})
     return d
 
@@ -595,5 +595,9 @@ def register(app):
                 s[k] = v
             elif k == "reopen_tabs":
                 s[k] = bool(v)
+            elif k == "sched_clock":
+                if v not in ("server", "pp"):
+                    raise HTTPError(400, "sched_clock can be server or pp")
+                s[k] = v
         appstore.put("app_settings", s)
         return json_response(_settings())

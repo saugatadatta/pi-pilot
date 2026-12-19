@@ -19,6 +19,7 @@ import notifier
 from ctx import current
 from host import host
 from jobs import store
+import sclock
 
 log = logging.getLogger("pipilot")
 PROBLEM_WAIT = 10 * 60      # a problem must last this long before anyone hears about it
@@ -62,8 +63,7 @@ def _head(text):
 
 
 def _now():
-    d = dt.datetime.now()
-    return d.strftime("%H:%M on %A ") + str(d.day) + d.strftime(" %B")
+    return sclock.when()
 
 
 async def _send(kind, title_line, kicker, title, sub, rows_html, tg_lines, accent=C["accent"]):
@@ -305,8 +305,8 @@ async def loop():
     while not srv.removed:
         try:
             if srv.cfg.get("watch", True):
-                now = dt.datetime.now()
-                if any(notifier.wants("weekly", srv.id)):
+                now = await sclock.now()
+                if now is not None and any(notifier.wants("weekly", srv.id)):
                     stamp = now.strftime("%Y%m%d%H%M")
                     if _due_weekly(now) and store.get("al_week") != stamp:
                         store.put("al_week", stamp)

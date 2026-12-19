@@ -46,7 +46,7 @@ function auSummary(s) {
 const auChip = s => `<span class="au-chip ${s.mode}">${s.mode === "off" ? "Off" : s.mode === "download" ? "Download" : "Redeploy"}</span>`;
 function auNext(s) {
   if (s.mode === "off" || !AU.on) return "No checks";
-  const now = new Date(), n = new Date(now);
+  const now = schedWall(), n = new Date(now);
   if (s.every === "hourly") { n.setMinutes(0, 0, 0); n.setHours(n.getHours() + 1); }
   else if (s.every === "6h") { n.setMinutes(0, 0, 0); n.setHours(Math.floor(n.getHours() / 6) * 6 + 6); }
   else {
@@ -55,7 +55,7 @@ function auNext(s) {
     else { const want = AU_DAYS.findIndex(d => d[0] === s.day), wd = (n.getDay() + 6) % 7; let add = (want - wd + 7) % 7; if (add === 0 && n <= now) add = 7; n.setDate(n.getDate() + add); }
   }
   const day = n.toDateString() === now.toDateString() ? "Today" : n.toDateString() === new Date(now.getTime() + 864e5).toDateString() ? "Tomorrow" : n.toLocaleDateString(undefined, { weekday: "long" });
-  return `${day} ${n.toTimeString().slice(0, 5)}`;
+  return `${day} ${n.toTimeString().slice(0, 5)} ${schedZone()}`;
 }
 
 // ---------- the Containers screen: toolbar button, row button, Updates tab ----------
@@ -190,7 +190,7 @@ function auDetail() {
     <div class="au-sec ${lock || off ? "locked-sec" : ""}">
       <h4>Check The Registry</h4>
       <div class="au-when"><div class="tabs" id="auEvery">${AU_EVERY.map(([v, l]) => `<button type="button" data-au-every="${v}" class="${s.every === v ? "on" : ""}" ${lock || off ? "disabled" : ""}>${l}</button>`).join("")}</div>
-        <span class="au-at" ${["daily", "weekly"].includes(s.every) ? "" : "hidden"}>${s.every === "weekly" ? `<button type="button" id="auDay"></button>` : ""}<span class="muted">at</span><button type="button" id="auAt"></button></span></div>
+        <span class="au-at" ${["daily", "weekly"].includes(s.every) ? "" : "hidden"}>${s.every === "weekly" ? `<button type="button" id="auDay"></button>` : ""}<span class="muted">at</span><button type="button" id="auAt"></button>${zoneTag()}</span></div>
       <p class="au-next">${ico("clock")}Next check: <b>${esc(auNext(s))}</b></p>
     </div>
     <div class="au-sec ${lock || off ? "locked-sec" : ""}">
@@ -301,3 +301,6 @@ $("#btnAuto").onclick = () => auOpen("*");
 $("#ctBody").addEventListener("click", e => { const b = e.target.closest("[data-au-open]"); if (b) { e.stopPropagation(); auOpen(b.dataset.auOpen); } }, true);
 $("#ctFacts").parentElement.addEventListener("click", e => { const b = e.target.closest("[data-au-open]"); if (b) auOpen(b.dataset.auOpen); });
 auCount();
+
+// the server's clock arrived (or changed): times in the open window name their zone
+document.addEventListener("pp-clock", () => { if ($("#auScrim").classList.contains("on")) auRender(); });

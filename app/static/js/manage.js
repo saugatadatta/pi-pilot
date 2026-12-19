@@ -475,14 +475,14 @@ async function loadBk() {
   $("#bkSub").textContent = `Saved on the server in ${d.dir} · ${fmt.bytes(d.free)} free`;
   $("#bkMark").className = "mark " + (last && Date.now() / 1000 - last.at < 14 * 86400 ? "ok" : "warn");
   $("#bkBig").textContent = last ? `Last Backup ${fmt.when(last.at)}` : "No Backup Yet";
-  $("#bkText").textContent = last ? `${fmt.bytes(last.size)} · ${(last.sets || []).map(s => d.sets[s]).join(", ") || "backup"}${c.schedule.on ? ` · next ${DAYS[c.schedule.day]} ${c.schedule.time}` : " · no schedule"}` : "If the drive fails, everything on it is lost. Back up now, then copy the file somewhere else with Download.";
+  $("#bkText").textContent = last ? `${fmt.bytes(last.size)} · ${(last.sets || []).map(s => d.sets[s]).join(", ") || "backup"}${c.schedule.on ? ` · next ${DAYS[c.schedule.day]} ${c.schedule.time} ${schedZone()}` : " · no schedule"}` : "If the drive fails, everything on it is lost. Back up now, then copy the file somewhere else with Download.";
   setBadge("backup", last ? 0 : "!", last ? null : "warn", last ? "" : "Never backed up");
   $("#btnBackup").disabled = d.running;
   $("#bkSets").innerHTML = Object.entries(d.sets).map(([k, label]) => `<div ${k === "containers" ? 'data-needs="docker"' : ""}><div><b>${esc(label)}</b><p>${esc({ containers: `Docker volumes: ${Object.entries(d.volumes).filter(([, v]) => v.length).map(([n, v]) => `${n} (${v.length})`).join(", ") || "none"}`, system: "/etc, boot config, crontabs, root's SSH keys and /opt", home: `Everything in ${INFO.home || "your home folder"} except these backups and caches` }[k])} · about ${fmt.bytes(d.estimate[k])}</p></div>${sw(c.sets.includes(k), `data-bkset="${k}" aria-label="Include ${esc(label)}"`)}</div>`).join("");
   $("#bkWhere").innerHTML = `<div><dt>Folder</dt><dd class="text mono">${esc(d.dir)}</dd></div>
     <div><dt>Keep</dt><dd class="text"><button class="btn sm" id="bkKeep"></button></dd></div>
     <div><dt>Weekly Backup</dt><dd class="text">${sw(c.schedule.on, 'id="bkSchedOn" aria-label="Weekly backup"')}</dd></div>
-    <div><dt>On</dt><dd class="text"><span class="frow"><button class="btn sm" id="bkDay"></button><button class="btn sm" id="bkTime"></button></span></dd></div>
+    <div><dt>On</dt><dd class="text"><span class="frow"><button class="btn sm" id="bkDay"></button><button class="btn sm" id="bkTime"></button>${zoneTag()}</span></dd></div>
     <div><dt data-tip="A backup on the same drive doesn't survive the drive failing.">Copy Elsewhere</dt><dd class="text muted">Use Download on a backup below</dd></div>`;
   pick($("#bkKeep"), [1, 2, 3, 4, 6, 8, 12].map(n => ({ v: String(n), label: `Last ${n}` })), String(c.keep), v => saveBk({ keep: +v }));
   pick($("#bkDay"), DAYS.map((l, i) => ({ v: String(i), label: l })), String(c.schedule.day), v => saveBk({ schedule: { ...c.schedule, day: +v } }));
@@ -540,3 +540,6 @@ $("#sessBody").addEventListener("click", e => { const b = e.target.closest("[dat
 $("#keyBody").addEventListener("click", e => { const b = e.target.closest("[data-key]"); if (!b) return; confirmDo(`Remove Key ${b.dataset.kn || ""}?`, `<p>Whoever holds this key can no longer sign in to the server as pi.</p><div class="cmd">${esc(b.dataset.key)}</div>`, "Remove Key", "btn solid-danger", async () => { await api("/api/users/keys/remove", { fp: b.dataset.key }); toast("Key removed", "ok"); loadUsers(); }); });
 $("#btnAddKey").onclick = () => dlg({ title: "Add An SSH Key", html: `<p>Paste a public key, the one-line contents of a <span class="mono">.pub</span> file. Never paste a private key.</p><textarea class="search wide mono" id="newKey" rows="4" placeholder="ssh-ed25519 AAAA… name@laptop"></textarea>`, ok: "Add Key", run: async () => { await api("/api/users/keys", { key: $("#newKey").value }); toast("Key added", "ok"); loadUsers(); } });
 VIEWS.users = { enter: loadUsers };
+
+// the server's clock arrived (or changed): the backup schedule names its zone
+document.addEventListener("pp-clock", () => { if (BKV.d && $("#backup").classList.contains("on")) loadBk(); });

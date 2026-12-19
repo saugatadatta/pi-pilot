@@ -55,6 +55,8 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   keys from the fwknop client's QR code.
 - **Built-in help.** The **?** beside your initial (or F1) opens Help at the screen you are on: every screen explained,
   with screenshots, steps and tips, and a search.
+- **Each server's own clock.** Every server page shows that server's time and zone. Auto-Update, backups and the
+  weekly report go by each server's own clock (or Pi Pilot's, if you prefer), and every schedule names its zone.
 - **Phone and tablet friendly.** Dark (default) and light themes, flat and square.
 
 ## Requirements

@@ -87,7 +87,7 @@
   }
 
   // which topic fits what is on screen now
-  const SEC = { "s-servers": "settings-servers", "s-key": "settings-key", "s-watch": "settings-watch", "s-mail": "settings-mail", "s-tg": "settings-telegram", "s-alerts": "settings-alerts",
+  const SEC = { "s-servers": "settings-servers", "s-key": "settings-key", "s-watch": "settings-watch", "s-mail": "settings-mail", "s-tg": "settings-telegram", "s-time": "settings-time", "s-alerts": "settings-alerts",
     "s-account": "settings-account", "s-users": "settings-users", "s-look": "settings-look", "s-about": "start" };
   function context() {
     if ($("#addScrim")?.classList.contains("on")) return "add-server";

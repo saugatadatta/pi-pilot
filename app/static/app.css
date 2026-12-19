@@ -141,6 +141,12 @@ main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
 .top .sub { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
 .top .right { display: flex; align-items: center; gap: 14px; white-space: nowrap; }
 .livebox { display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 3px 0 12px; border: 1px solid var(--border); }
+.clockb { display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; border: 1px solid var(--border); white-space: nowrap; cursor: default; }
+.clockb .ico { width: 15px; height: 15px; color: var(--info); }
+.clockb b { font: 600 13px/1 var(--mono); color: var(--text); font-variant-numeric: tabular-nums; }
+.clockb span { font: 650 11px/1 var(--display); color: var(--info); padding: 3px 5px; background: var(--info-soft); }
+.clockb.warn .ico, .clockb.warn span { color: var(--warn); } .clockb.warn span { background: var(--warn-soft); }
+@media (max-width: 700px) { .clockb { padding: 0 8px; gap: 5px; } .clockb .ico { display: none; } }
 .live { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 7px; }
 .live b { color: var(--ok); font-weight: 600; }
 .beat { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
@@ -1570,3 +1576,6 @@ thead th.cedge, .cdrag thead th.cedge { background-image: linear-gradient(var(--
 @media (max-width: 860px) {
   #procTable th:nth-child(3), #procTable td:nth-child(3) { display: none; }
 }
+
+/* the zone a schedule time is in, beside its time picker */
+.zonetag { display: inline-flex; align-items: center; height: 24px; padding: 0 6px; margin-left: 6px; font: 650 11px/1 var(--display); color: var(--info); background: var(--info-soft); white-space: nowrap; cursor: default; }

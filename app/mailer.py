@@ -184,8 +184,8 @@ RES = {"updated": ("Updated", "ok"), "rolledback": ("Reverted", "warn"), "failed
 
 
 def _when(t):
-    d = dt.datetime.fromtimestamp(t)
-    return d.strftime("%H:%M on %A ") + str(d.day) + d.strftime(" %B")
+    import sclock
+    return sclock.when(t)
 
 
 def _took(sec):

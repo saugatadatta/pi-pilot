@@ -370,7 +370,7 @@ async function loadSettings() {
     api("/api/app/key").then(k => { $("#keyLine").textContent = k.line; $("#keyFp").textContent = `Fingerprint ${k.fingerprint}`; $("#keyAside").textContent = `On ${k.used_by} Server${k.used_by === 1 ? "" : "s"}`; }).catch(() => {});
     loadUsers();
     loadMail();
-    loadNotify();
+    loadNotify(); loadTime();
   }
   // after a refresh, come back to the section you were on (once: switching tabs later keeps your own scroll)
   if (!loadSettings.restored) {
@@ -630,12 +630,61 @@ function renderNotify() {
       <span class="alctl"><span class="tabs multi">${chan(k, a, "email")}${chan(k, a, "tg")}</span>
       <button type="button" class="btn sm alsrv" data-al-srv data-tip="Which servers send this">${esc(srvLabel(a.servers))}</button>
       <button type="button" class="switch" role="switch" aria-checked="${a.on}" data-al-on aria-label="${esc(name)}"></button></span></div>`;
-  }).join("") + `<div class="alrow alweek"><span><b>Weekly Report Time</b><small>The same moment for every server, by Pi Pilot's clock. Each server still sends its own report.</small></span>
+  }).join("") + `<div class="alrow alweek"><span><b>Weekly Report Time</b><small>${schedBy() === "pp" ? "By Pi Pilot's clock" : "By each server's own clock"}, as set under Time. Each server sends its own report.</small></span>
       <span class="alctl"><button type="button" class="select" id="alDay">${esc(DAYS.find(d => d[0] === NOTE.weekly.day)[1])}</button><input class="search plainin mono altime" id="alAt" value="${esc(NOTE.weekly.at)}" maxlength="5" aria-label="Time" spellcheck="false">
       <button type="button" class="btn sm" id="alNow" data-tip="Send one server's report now, even with nothing to report">Send Now…</button></span></div>
     <div class="mailfoot"><span class="mailnote"><svg class="ico"><use href="#i-bell"/></svg>Alerts also show in the bell as always. Email and Telegram are only sent for what's switched on here.</span><span class="btns"><button class="btn primary" id="alSave">Save</button></span></div>`;
   $("#alertRows").dataset.day = NOTE.weekly.day;
 }
+// ---------- Time and schedules: Pi Pilot's own clock, each server's clock, and which one schedules use ----------
+const TIME = { pp: null, srv: {} };
+const schedBy = () => SETTINGS.sched_clock === "pp" ? "pp" : "server";
+const tOff = z => z ? `UTC${z.slice(0, 3)}:${z.slice(3)}` : "";
+const tMin = z => { const m = /^([+-])(\d\d)(\d\d)$/.exec(z || ""); return m ? (m[1] === "-" ? -1 : 1) * (+m[2] * 60 + +m[3]) : 0; };
+function tFmt(ms, tz, z) {
+  const o = { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false };
+  try { if (tz) return new Intl.DateTimeFormat("en-GB", { ...o, timeZone: tz }).format(ms); } catch { /* unknown zone */ }
+  return new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" }).format(ms + tMin(z) * 60000);
+}
+const tDiff = (a, b) => { const d = tMin(a) - tMin(b); if (!d) return "Same time as Pi Pilot"; const h = Math.floor(Math.abs(d) / 60), m = Math.abs(d) % 60;
+  return `${h ? `${h} h` : ""}${h && m ? " " : ""}${m ? `${m} min` : ""} ${d > 0 ? "ahead of" : "behind"} Pi Pilot`; };
+const tAbbr = c => c.abbr && /^[A-Za-z]{2,6}$/.test(c.abbr) ? c.abbr : tOff(c.z);     // "IST", "UTC"; long names become UTC+05:30
+const tZone = c => `<span class="tzb">${esc(tAbbr(c))}</span>`;
+async function loadTime() {
+  try { const d = await api("/api/app/clock"); TIME.pp = { ...d, skew: d.epoch * 1000 - Date.now() }; } catch { /* shown as unknown */ }
+  await Promise.all(SERVERS.map(async s => {
+    try { const d = await api(`/api/clock?s=${encodeURIComponent(s.id)}`); TIME.srv[s.id] = { ...d, skew: d.epoch * 1000 - Date.now() }; } catch { TIME.srv[s.id] = null; }
+  }));
+  renderTime();
+}
+function renderTime() {
+  const p = TIME.pp, now = Date.now();
+  const differ = SERVERS.filter(s => TIME.srv[s.id] && p && TIME.srv[s.id].z !== p.z);
+  const first = SERVERS[0] ? esc(SERVERS[0].name) : "a server";
+  $("#timeRows").innerHTML = (p ? `<div class="trow pp"><span><b>Pi Pilot</b><small>${p.container ? "The container's" : "This computer's"} clock: ${esc(p.tz || "time zone not set")}, ${tOff(p.z)}${p.container ? ". Set with TZ in docker-compose.yml." : "."}</small></span>
+      <span class="tclock"><b data-tick="pp">${tFmt(now + p.skew, p.tz, p.z)}</b>${tZone(p)}</span></div>` : "")
+    + SERVERS.map(s => { const c = TIME.srv[s.id];
+      return `<div class="trow"><span><b>${esc(s.name)}</b><small>${c ? `${esc(c.tz || "Time zone not set")}, ${tOff(c.z)} · ${p ? tDiff(c.z, p.z) : ""}${c.ntp ? "" : " · not synced with internet time"}` : "Can't read its clock right now"}</small></span>
+      <span class="tclock">${c ? `<b data-tick="${esc(s.id)}">${tFmt(now + c.skew, c.tz, c.z)}</b>${tZone(c)}` : "<b>--:--</b>"}</span></div>`; }).join("")
+    + `<div class="trow"><span><b>Schedules Run By</b><small>${schedBy() === "server"
+        ? `Each server's own clock: Auto-Update at 03:00 on ${first} means 03:00 on ${first}. Backups and the weekly report too.`
+        : "Pi Pilot's clock for every server: 03:00 is 03:00 on Pi Pilot, whatever the server's own time."}</small></span>
+      <span class="tabs" id="timeBy"><button type="button" data-by="server" class="${schedBy() === "server" ? "on" : ""}">Each Server's Clock</button><button type="button" data-by="pp" class="${schedBy() === "pp" ? "on" : ""}">Pi Pilot's Clock</button></span></div>`
+    + (differ.length && p ? `<div class="mailfoot"><span class="mailnote warn"><svg class="ico"><use href="#i-alert"/></svg><span>Pi Pilot runs on ${esc(tAbbr(p))}; ${esc(differ.map(s => s.name).join(", "))} ${differ.length > 1 ? "are" : "is"} on another zone. Pi Pilot's own logs use ${esc(tAbbr(p))}: set <code>TZ</code> in docker-compose.yml (for example <code>Asia/Kolkata</code>) to match yours.</span></span></div>` : "");
+}
+setInterval(() => {
+  const box = $("#timeRows");
+  if (!box || !box.offsetParent) return;
+  const now = Date.now();
+  $$("#timeRows [data-tick]").forEach(b => { const k = b.dataset.tick, c = k === "pp" ? TIME.pp : TIME.srv[k]; if (c) b.textContent = tFmt(now + c.skew, c.tz, c.z); });
+}, 1000);
+$("#timeRows").addEventListener("click", async e => {
+  const b = e.target.closest("[data-by]"); if (!b || b.dataset.by === schedBy()) return;
+  try { SETTINGS = await api("/api/app/settings", { sched_clock: b.dataset.by }); renderTime(); if (typeof renderNotify === "function" && NOTE) renderNotify();
+    toast(b.dataset.by === "server" ? "Schedules now go by each server's own clock" : "Schedules now go by Pi Pilot's clock", "ok"); }
+  catch (err) { toast(err.message, "bad"); }
+});
+
 function alForm() {
   const alerts = {};
   $$("#alertRows .alrow[data-kind]").forEach(r => {

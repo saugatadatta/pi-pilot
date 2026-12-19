@@ -25,6 +25,7 @@
   <header class="top">
     <div class="left"><button class="hamb" id="hamb" aria-label="Open menu"><svg class="ico"><use href="#i-menu"/></svg></button><h1 id="viewTitle">Processes</h1><span class="sub" id="topSub"></span></div>
     <div class="right">
+      <div class="clockb" id="clockB" data-tip="This server's clock"><svg class="ico"><use href="#i-clock"/></svg><b id="clockT">--:--</b><span id="clockZ"></span></div>
       <div class="livebox" data-tip="How often readings refresh. Slower uses less of the server.">
         <span class="live"><span class="beat"><i></i><i></i><i></i></span><b id="liveState">Live</b></span>
         <div class="rates" id="rates"><button class="on" data-rate="1">1 s</button><button data-rate="2">2 s</button><button data-rate="5">5 s</button><button data-rate="0">Pause</button></div>
@@ -428,6 +429,7 @@
 <script src="/vendor/xterm.js"></script>
 <script src="/vendor/addon-fit.js"></script>
 <script src="/js/core.js"></script>
+<script src="/js/clock.js"></script>
 <script src="/js/monitor.js"></script>
 <script src="/js/autoupdate.js"></script>
 <script src="/js/compose.js"></script>

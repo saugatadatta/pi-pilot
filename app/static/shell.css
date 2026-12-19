@@ -586,3 +586,15 @@ body.ro #s-servers, body.ro #s-key, body.ro #s-watch, body.ro #s-users, body.ro 
   .alctl .switch { margin-left: auto; }
   .mailin { width: 100%; }
 }
+
+/* Time and schedules */
+.timerows .trow { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.timerows .trow > span:first-child { min-width: 0; flex: 1 1 auto; }
+.timerows .trow > .tabs { flex: none; overflow: visible; }
+.timerows .trow.pp { background: color-mix(in srgb, var(--info) 5%, transparent); }
+.tclock { display: flex; align-items: center; gap: 8px; flex: none; }
+.tclock b { font: 600 15px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--text); }
+.tzb { font: 650 11px/1 var(--display); color: var(--info); padding: 4px 6px; background: var(--info-soft); }
+.mailnote.warn svg { color: var(--warn); }
+.mailnote code { font: 12px var(--mono); color: var(--text); }
+@media (max-width: 560px) { .timerows .trow { flex-wrap: wrap; } .timerows .trow > .tabs { width: 100%; } .timerows .trow > .tabs button { flex: 1; } }

@@ -8,6 +8,7 @@ import time
 from host import host, q
 from jobs import jobs, store
 from web import HTTPError, Stream, json_response
+import sclock
 
 PKG_RX = re.compile(r"^[a-z0-9][a-z0-9+.\-]{0,99}\Z")
 KEEP_PKGS = {"openssh-server": "Pi Pilot connects through SSH", "openssh-client": "SSH", "network-manager": "Keeps the network connected",
@@ -637,8 +638,11 @@ async def backup_scheduler():
             sch = cfg.get("schedule") or {}
             if not sch.get("on"):
                 continue
-            now = dt.datetime.now()
-            if now.strftime("%H:%M") != sch.get("time") or (sch.get("day", -1) != -1 and now.weekday() != sch.get("day")):
+            now = await sclock.now()
+            if now is None:
+                continue
+            # the page counts days from Sunday (0), Python from Monday (0)
+            if now.strftime("%H:%M") != sch.get("time") or (sch.get("day", -1) != -1 and (now.weekday() + 1) % 7 != sch.get("day")):
                 continue
             stamp = now.strftime("%Y%m%d%H%M")
             if store.get("backup_last_sched") == stamp:
