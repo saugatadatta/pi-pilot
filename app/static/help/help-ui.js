@@ -2,6 +2,12 @@
 (() => {
   const T = window.PP_HELP || [], BY = Object.fromEntries(T.map(t => [t.id, t]));
   const SIZES = window.PP_HELP_SIZES || {};
+  // pictures carry this script's version, so the browser keeps them until Pi Pilot is updated
+  const V = ((document.currentScript && document.currentScript.src.match(/[?&]v=([\w-]+)/)) || [])[1] || "";
+  const pic = n => `/help/img/${n}${V ? `?v=${V}` : ""}`;
+  const fetched = new Set();
+  const prefetch = names => names.forEach(n => { if (!fetched.has(n)) { fetched.add(n); const im = new Image(); im.decoding = "async"; im.src = pic(n); } });
+  const picsOf = t => t ? t.blocks.filter(b => b.img).map(b => b.img) : [];
   // "Pi Pilot" in titles in the logo's two tones
   const brand = h => h.replace(/\bPi Pilot\b/g, '<span class="hbrand">Pi <em>Pilot</em></span>');     // width and height of each picture, so its space is kept before it loads
   const $ = s => document.querySelector(s);
@@ -42,7 +48,7 @@
       : `<p class="hnone">Nothing matches “${esc(q)}”.</p>`;
   }
   function block(b) {
-    if (b.img) return `<figure><button class="hshot" data-zoom="/help/img/${esc(b.img)}" aria-label="Show larger"><img src="/help/img/${esc(b.img)}" alt="${esc(b.cap || "")}"${(SIZES[b.img] ? ` width="${SIZES[b.img][0]}" height="${SIZES[b.img][1]}"` : "")} decoding="async"></button>${b.cap ? `<figcaption>${md(b.cap)}</figcaption>` : ""}</figure>`;
+    if (b.img) return `<figure><button class="hshot" data-zoom="${esc(pic(b.img))}" aria-label="Show larger"><img src="${esc(pic(b.img))}" alt="${esc(b.cap || "")}"${(SIZES[b.img] ? ` width="${SIZES[b.img][0]}" height="${SIZES[b.img][1]}"` : "")} decoding="async"></button>${b.cap ? `<figcaption>${md(b.cap)}</figcaption>` : ""}</figure>`;
     if (b.features) return `<div class="hfeat c${b.features.length % 3 === 0 ? 3 : 2}">${b.features.map(([ic, t, d]) => `<div>${icon(ic)}<span><b>${esc(t)}</b><small>${md(d)}</small></span></div>`).join("")}</div>`;
     if (b.h) return `<h4>${brand(md(b.h))}</h4>`;
     if (b.p) return `<p>${md(b.p)}</p>`;
@@ -71,8 +77,8 @@
       + t.blocks.map(block).join("")
       + `<footer class="hfoot">${prev ? `<button class="btn" data-help-go="${prev.id}">‹ ${esc(prev.title)}</button>` : "<span></span>"}${next ? `<button class="btn" data-help-go="${next.id}">${esc(next.title)} ›</button>` : ""}</footer>`;
     $("#helpArt").scrollTop = 0;
-    // pictures already in the cache show at once; the rest fade in when they arrive
-    $("#helpArt").querySelectorAll(".hshot img").forEach(im => { if (im.complete && im.naturalWidth) im.classList.add("in"); });
+    picsOf(t).forEach(n => fetched.add(n));
+    prefetch([...picsOf(next), ...picsOf(prev)]);       // the next and previous topics are ready before they're opened
     $("#helpNav").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.helpGo === cur));
     const wasOpen = host.classList.contains("on");
     host.classList.remove("navopen");
@@ -81,7 +87,7 @@
   }
 
   // which topic fits what is on screen now
-  const SEC = { "s-servers": "settings-servers", "s-key": "settings-key", "s-watch": "settings-watch", "s-mail": "settings-mail",
+  const SEC = { "s-servers": "settings-servers", "s-key": "settings-key", "s-watch": "settings-watch", "s-mail": "settings-mail", "s-tg": "settings-telegram", "s-alerts": "settings-alerts",
     "s-account": "settings-account", "s-users": "settings-users", "s-look": "settings-look", "s-about": "start" };
   function context() {
     if ($("#addScrim")?.classList.contains("on")) return "add-server";
@@ -105,6 +111,11 @@
     show(id || context());
     host.classList.add("on");
     revealNav();
+    // then the rest, a few at a time while the browser is idle
+    const rest = T.flatMap(picsOf);
+    const idle = window.requestIdleCallback || (f => setTimeout(f, 400));
+    const more = () => { const left = rest.filter(n => !fetched.has(n)); if (left.length && host.classList.contains("on")) { prefetch(left.slice(0, 4)); idle(more); } };
+    idle(more);
     setTimeout(() => $("#helpArt").focus({ preventScroll: true }), 30);
   }
   function close() { host.classList.remove("on", "navopen"); zoom.classList.remove("on"); }
@@ -118,8 +129,6 @@
     if (c) copyText(c.parentElement.querySelector("pre").textContent).then(ok => toast(ok ? "Copied" : "Couldn't copy: select the text and copy it", ok ? "ok" : "bad"));
   });
   zoom.addEventListener("click", () => zoom.classList.remove("on"));
-  $("#helpArt").addEventListener("load", e => { if (e.target.matches?.(".hshot img")) e.target.classList.add("in"); }, true);
-  $("#helpArt").addEventListener("error", e => { if (e.target.matches?.(".hshot img")) e.target.classList.add("in"); }, true);
   $("#helpClose").onclick = close;
   $("#helpMenu").onclick = () => { host.classList.toggle("navopen"); revealNav(); };
   $("#helpQ").addEventListener("input", e => { nav(e.target.value.trim().toLowerCase()); host.classList.add("navopen"); });

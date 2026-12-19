@@ -211,7 +211,7 @@ class App:
                 r = await self.middleware(req, req.path not in PUBLIC)
                 if r is not None:
                     return r
-            return self.static(req.path)
+            return self.static(req.path, bool(req.query.get("v")))
         if any(rx.fullmatch(req.path) for _, rx, _, _ in self.routes):
             raise HTTPError(405, "Method not allowed")
         raise HTTPError(404, "Not found")
@@ -222,13 +222,14 @@ class App:
             h = hashlib.sha1()
             for base, _, files in sorted(os.walk(self.static_dir)):
                 for fn in sorted(files):
-                    if fn.endswith((".js", ".css")):
+                    # Help's pictures count too: their links carry the same version
+                    if fn.endswith((".js", ".css")) or os.path.basename(base) == "img" and fn.endswith((".webp", ".png", ".jpg")):
                         with open(os.path.join(base, fn), "rb") as f:
                             h.update(fn.encode() + f.read())
             self._assets_v = h.hexdigest()[:10].encode()
         return self._assets_v
 
-    def static(self, path):
+    def static(self, path, versioned=False):
         path = PAGES.get(path, path)
         full = os.path.realpath(os.path.join(self.static_dir, path.lstrip("/")))
         root = os.path.realpath(self.static_dir)
@@ -242,7 +243,9 @@ class App:
         ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript",):
             ctype += "; charset=utf-8"
-        return Response(200, data, ctype)
+        # a versioned link (?v=) changes whenever the file does, so the browser may keep it a week; pages never
+        hdrs = {"Cache-Control": "private, max-age=604800, immutable"} if versioned and not full.endswith(".html") else None
+        return Response(200, data, ctype, hdrs)
 
     async def send(self, writer, req, res):
         if isinstance(res, Response) and getattr(req, "redact", None) is not None and res.ctype.startswith("application/json"):

@@ -124,13 +124,24 @@ function cpNameTag() {
     t.style.setProperty("--t", ok ? `var(--tg${n in TAGC ? TAGC[n] : nextTag()})` : "var(--muted)");
     t.innerHTML = `${ico("tag")}${esc(ok ? n : "Tag")}`;
   }
-  $("#cpDir").textContent = CP.mode === "edit" ? CP.dir : `~/pi-pilot/stacks/${ok ? n : "…"}`;
+  $("#cpDir").textContent = CP.mode === "edit" && !cpRenaming() ? CP.dir : `~/pi-pilot/stacks/${ok ? n : "…"}`;
+  cpRenameUi();
   $("#cpHint").classList.toggle("bad", !!n && !ok);
   $("#cpHint").textContent = !n ? "Required. Every container, network and volume this file creates is tagged with it."
     : !ok ? "Use lowercase letters, numbers, - and _, starting with a letter or number."
     : `Every container, network and volume this file creates is tagged ${n}.`;
 }
 $("#cpName").addEventListener("input", () => { cpNameTag(); cpStale(); });
+// renaming: only Pi Pilot's own deployments, by typing a new name and redeploying
+const cpRenaming = () => CP.mode === "edit" && CP.by === "pp" && !CP.ro && !!CP.name && $("#cpName").value.trim().toLowerCase() !== CP.name;
+function cpRenameUi() {
+  if (CP.mode !== "edit" || CP.running || !$("#cpForm") || $("#cpForm").hidden) return;
+  const r = cpRenaming();
+  $("#cpGo").textContent = r ? "Rename And Redeploy" : "Redeploy";
+  const n = $("#cpRename"); if (!n) return;
+  n.hidden = !r;
+  if (r) n.innerHTML = `${ico("alert")}<span>Renaming stops ${esc(CP.name)} and starts it again as ${esc($("#cpName").value.trim().toLowerCase() || "…")}. Volumes and data folders stay; the check shows anything that would start empty. If the new one fails, ${esc(CP.name)} is started again.</span>`;
+}
 function cpEnvRows(rows) {
   $("#cpEnv").innerHTML = rows.map(([k, v]) => cpEnvRow(k, v)).join("") || `<p class="muted" style="margin:0;font-size:12.5px">No variables. The file can use \${NAME} and fill it from here.</p>`;
   cpEnvCount();
@@ -187,11 +198,12 @@ function cpReset(title, sub) {
   $("#cpValidate").hidden = CP.ro; $("#cpGo").hidden = CP.ro; $("#cpValidate").disabled = false;
   $("#cpGo").textContent = CP.mode === "edit" ? "Redeploy" : "Deploy"; $("#cpGo").onclick = cpDeploy;
   $("#cpCancel").textContent = CP.ro ? "Close" : "Cancel";
+  cpRenameUi();
 }
 function openComposeWin() { $("#cpScrim").classList.add("on"); }
 async function openCompose(name) {
   if (document.body.classList.contains("ro")) return;
-  CP.mode = name ? "edit" : "new"; CP.name = name; CP.ro = false; CP.dir = "";
+  CP.mode = name ? "edit" : "new"; CP.name = name; CP.ro = false; CP.dir = ""; $("#cpRename").hidden = true;
   const c = name && CT.list.find(x => x.compose === name);
   CP.by = c ? stackBy(c) : "pp";
   $("#cpName").value = name || ""; $("#cpName").disabled = !!name;
@@ -211,13 +223,15 @@ async function openCompose(name) {
   try { d = await api(`/api/compose/file?project=${encodeURIComponent(name)}`); }
   catch (e) { cpStrip("bad", `${ico("alert")}<span><b>Couldn't read the file.</b> <span class="muted">${esc(e.message)}</span></span>`); $("#cpSub").textContent = BYTXT[CP.by] || ""; $("#cpValidate").hidden = $("#cpGo").hidden = true; $("#cpCancel").textContent = "Close"; return; }
   CP.by = d.by; CP.dir = d.dir; CP.ro = d.by === "portainer" || !d.writable;
+  $("#cpName").disabled = CP.ro || d.by !== "pp";
+  $("#cpName").closest(".field").dataset.tip = d.by === "pp" && !CP.ro ? "Type a new name to rename this deployment" : "";
   $("#cpYaml").value = d.text; $("#cpYaml").readOnly = CP.ro; $("#cpFileName").textContent = d.file.split("/").pop();
   cpEnvRows(d.env || []); cpNameTag();
   const note = $("#cpNote"); note.hidden = false;
   note.innerHTML = d.by === "portainer" ? `${ico("lock")}<span>Portainer made this deployment, so the file is view only here. Change it in Portainer so the two stay in step.</span>`
     : !d.writable ? `${ico("lock")}<span>The file isn't writable by the user Pi Pilot signs in as, so it's view only.</span>`
     : d.by === "compose" ? `${ico("file")}<span>Pi Pilot edits this file in place, keeps the old one in .pp-backup, then redeploys only what changed.</span>`
-    : `${ico("file")}<span>Kept in Pi Pilot's stacks folder. Changes are checked, then only the services that changed are recreated.</span>`;
+    : `${ico("file")}<span>Kept in Pi Pilot's stacks folder. Changes are checked, then only the services that changed are recreated. To rename it, type a new Deployment Name.</span>`;
   cpReset(CP.ro ? `${name} · Compose File` : `Compose · ${name}`, `${BYTXT[d.by]} · ${d.file}`);
   cpStale(); cpGutter();
   if (CP.ro) cpStrip("", `${ico("lock")}<span>View only.${d.by === "portainer" ? " Use Portainer to change or redeploy this deployment." : ""}</span>`);
@@ -287,7 +301,7 @@ $("#cpIssues").addEventListener("click", async e => {
 });
 $("#cpSide").addEventListener("click", e => { if (e.target.closest("#cpHideSide")) cpSide(false); });
 $("#cpCheck").addEventListener("click", e => { if (e.target.closest("#cpShowSide")) cpSide(true); });
-const cpBody = () => ({ name: $("#cpName").value.trim().toLowerCase(), yaml: $("#cpYaml").value, env: cpEnvVals(), mode: CP.mode });
+const cpBody = () => ({ name: $("#cpName").value.trim().toLowerCase(), yaml: $("#cpYaml").value, env: cpEnvVals(), mode: CP.mode, ...(cpRenaming() ? { rename_from: CP.name } : {}) });
 async function cpCheck(again) {
   if (!$("#cpYaml").value.trim()) { cpPane("file"); cpSrc("write"); cpStrip("bad", `${ico("alert")}<span><b>The file is empty.</b> <span class="muted">Paste a compose file, or upload one.</span></span>`); $("#cpYaml").focus(); return; }
   const seq = ++CP.seq;
@@ -349,13 +363,14 @@ function cpPull(its, step) {
 }
 async function cpDeploy() {
   if (!CP.ok) return;
-  const body = { ...cpBody(), pull: cpOpt(0), wait: cpOpt(1), orphans: cpOpt(2) }, name = body.name, edit = CP.mode === "edit";
+  const body = { ...cpBody(), pull: cpOpt(0), wait: cpOpt(1), orphans: cpOpt(2) }, name = body.name, edit = CP.mode === "edit", from = body.rename_from;
   let r;
   $("#cpGo").disabled = true;
   try { r = await api("/api/compose/deploy", body); }
   catch (e) { $("#cpGo").disabled = false; toast(e.message, "bad"); return; }
-  if (!edit) tagIndex(name);
+  if (!edit || from) tagIndex(name);
   cpShowJob(r.job, name, edit);
+  if (from) { CP.name = name; $("#cpTitle").textContent = `Renaming ${from} To ${name}`; }
   cpJobsRefresh();
 }
 // the live view of a deploy: right after Deploy, or reopened later from the "Deploying …" button

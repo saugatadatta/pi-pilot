@@ -93,9 +93,9 @@ def save_history(job, name, state, error=None, extra=None, yml=None):
         pass
 
 
-async def deploy_saved(job, name, yml, env, p, opts):
+async def deploy_saved(job, name, yml, env, p, opts, old=None):
     try:
-        res = await do_deploy(job, name, yml, env, p, opts)
+        res = await do_deploy(job, name, yml, env, p, opts, old)
     except asyncio.CancelledError:
         save_history(job, name, "cancelled", "Cancelled", yml=yml)
         raise
@@ -439,6 +439,15 @@ def explain(text, i, name):
                        + _runs_as(i),
                    fix={"type": "mkdir", "path": i["path"], "label": "Create The Folder",
                         **({"owner": f"{i['uid']}:{i['gid']}"} if i.get("runs_as") else {})})
+    elif c == "rename_vol":
+        out.update(line=key_line(text, ["volumes", i["vol"]]), title=f"Volume {i['vol']} would start empty under the new name",
+                   why=f"Docker Compose names it after the deployment, so the new name means a new, empty volume {i['new']}. "
+                       f"The data is in {i['real']}. Keep The Data points the file at that volume, so it carries on with it.",
+                   fix={"type": "use_volume", "vol": i["vol"], "real": i["real"], "line": key_line(text, ["volumes", i["vol"]]), "label": "Keep The Data"})
+    elif c == "rename_rel":
+        out.update(line=first_line(text, i["path"].lstrip("./")), title=f"{i['path']} is next to the compose file",
+                   why=f"Folders written as ./something live in the deployment's own folder ({i['dir']}), which a rename moves to a new, empty one. "
+                       "Write the full path instead (like /data/...), keep the name, or move the files yourself first.")
     elif c == "save":
         out.update(title="Pi Pilot can't save the file there", why=f"{i['path']} isn't writable by the user Pi Pilot signs in as, so the file can't be written.")
     elif c == "img_missing":
@@ -480,7 +489,7 @@ GROUP = {"port": "port", "port_dup": "port", "cname": "cname", "net_missing": "n
                                "net_range", "net_overlap", "net_route", "net_twin", "net_changed")},
          **{k: "ip" for k in ("ip_bad", "ip_scale", "ip_v6", "ip_nosubnet", "ip_outside", "ip_reserved", "ip_dup", "ip_taken", "ip_in_range")},
          "dollar": "env", "file_missing": "dir", "dir_needed": "dir",
-         "dir": "dir", "env": "env", "img_missing": "img", "img_unknown": "img"}
+         "dir": "dir", "env": "env", "img_missing": "img", "img_unknown": "img", "rename_vol": "vol", "rename_rel": "dir"}
 
 
 def _clean(b, need_name=True):
@@ -542,8 +551,26 @@ def _dollars(text, found):
     return out
 
 
-async def run_check(name, yml, env, mode):
+async def rename_source(old, new):
+    """The deployment being renamed: only Pi Pilot's own, and never to a name that's already used."""
+    if not NAME_RX.match(old or ""):
+        raise HTTPError(400, "Bad deployment name")
+    p = await target(old, "edit")
+    if p["by"] != "pp":
+        raise HTTPError(409, "Only deployments made in Pi Pilot can be renamed")
+    if new in await projects():
+        raise HTTPError(409, f"A deployment called {new} is already on this server: pick another name")
+    return p
+
+
+async def run_check(name, yml, env, mode, rename_from=None):
     issues = []
+    if rename_from and rename_from == name:
+        rename_from = None
+    if rename_from:
+        mode = "new"
+        if name and NAME_RX.match(name):
+            await rename_source(rename_from, name)
     if not name:
         svc = re.search(r"^services:\s*\n+\s+([\w.-]+):", yml, re.M)
         issues.append({"kind": "bad", "field": "name", "title": "Deployment name is missing",
@@ -555,7 +582,7 @@ async def run_check(name, yml, env, mode):
     valid = bool(name) and bool(NAME_RX.match(name))
     p = await target(name, mode) if valid else None
     r = await remote({"do": "check", "name": name if valid else "pp-check", "yaml": yml, "env": env, "mode": mode,
-                      "dir": p["dir"] if p else None}, timeout=150)
+                      "dir": p["dir"] if p else None, "from": rename_from}, timeout=150)
     if r.get("fatal"):
         raise HTTPError(409, r["fatal"])
     found = [i for i in r.get("issues") or [] if valid or i["code"] != "name_taken"]
@@ -570,7 +597,7 @@ async def run_check(name, yml, env, mode):
     passed = [{"t": t, "tip": tip, "wait": not r.get("docker_ok") and k != "docker"} for k, t, tip in PASSED if k not in groups]
     issues.sort(key=lambda i: (i["kind"] != "bad", i.get("line") or 0))
     return {"issues": issues, "docker": bool(r.get("docker_ok")), "passed": passed, "summary": r.get("summary"),
-            "ok": not any(i["kind"] == "bad" for i in issues)}
+            "ok": not any(i["kind"] == "bad" for i in issues), "rename": rename_from}
 
 
 SYSTEM_DIRS = ("/proc", "/sys", "/dev", "/boot", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/run", "/var/lib/docker", "/root")
@@ -687,8 +714,10 @@ def register(app):
 
     @app.route("POST", "/api/compose/check")
     async def check(req):
-        name, yml, env, mode = _clean(await req.json())
-        return json_response(await run_check(name, yml, env, mode))
+        b = await req.json()
+        name, yml, env, mode = _clean(b)
+        old = str(b.get("rename_from") or "").strip().lower() if mode == "edit" else ""
+        return json_response(await run_check(name, yml, env, mode, rename_from=old or None))
 
     @app.route("POST", "/api/compose/mkdir")
     async def mkdir(req):
@@ -746,9 +775,17 @@ def register(app):
             raise HTTPError(400, "Give the deployment a name first")
         if not NAME_RX.match(name):
             raise HTTPError(400, "This name can't be used: use lowercase letters, numbers, - and _, starting with a letter or number")
+        opts = {"pull": b.get("pull", True) is not False, "wait": b.get("wait", True) is not False, "orphans": bool(b.get("orphans"))}
+        old = str(b.get("rename_from") or "").strip().lower() if mode == "edit" else ""
+        if old and old != name:
+            with _claim(old), _claim(name):
+                po = await rename_source(old, name)
+                job = jobs.start("compose", f"Rename {old} To {name}",
+                                 lambda j: deploy_saved(j, name, yml, env, None, opts, old={"name": old, "p": po}),
+                                 meta={"name": name, "mode": "rename", "from": old, "steps": STEPS}, unique=False)
+                return json_response({"job": job.id})
         with _claim(name):
             p = await target(name, mode)
-            opts = {"pull": b.get("pull", True) is not False, "wait": b.get("wait", True) is not False, "orphans": bool(b.get("orphans"))}
             job = jobs.start("compose", f"{'Redeploy' if p else 'Deploy'} {name}", lambda j: deploy_saved(j, name, yml, env, p, opts),
                              meta={"name": name, "mode": mode, "steps": STEPS}, unique=False)
             return json_response({"job": job.id})
@@ -872,7 +909,7 @@ async def pull_images(job, st, summary):
         pass
 
 
-async def do_deploy(job, name, yml, env, p, opts):
+async def do_deploy(job, name, yml, env, p, opts, old=None):
     t0 = time.time()
     st = {"step": 0, "steps": STEPS, "skipped": []}
     job.set(**st)
@@ -883,7 +920,7 @@ async def do_deploy(job, name, yml, env, p, opts):
 
     # 1) check again: the server may have changed since the user pressed Check
     job.log(f"$ docker compose -p {name} config --quiet")
-    chk = await run_check(name, yml, env, "edit" if p else "new")
+    chk = await run_check(name, yml, env, "edit" if p else "new", rename_from=old["name"] if old else None)
     bad = [i for i in chk["issues"] if i["kind"] == "bad"]
     if bad:
         raise RuntimeError("The file no longer passes the check: " + bad[0]["title"])
@@ -907,7 +944,7 @@ async def do_deploy(job, name, yml, env, p, opts):
         job.log(f"Created folder {m} (owned by the signed-in user)")
     if sv.get("env"):
         job.log(f"Wrote .env ({len(env)} variable{'s' if len(env) != 1 else ''})")
-    files = [posixpath.join(d, fname)] + ([posixpath.join(d, OVERRIDE)] if labels else []) + ([f for f in p["files"][1:]] if p else [])
+    files = list(dict.fromkeys([posixpath.join(d, fname)] + ([posixpath.join(d, OVERRIDE)] if labels else []) + ([f for f in p["files"][1:]] if p else [])))
     base = f"cd {q(d)} && docker compose -p {q(name)} " + " ".join(f"-f {q(f)}" for f in files)
     # 3) pull
     step(2)
@@ -916,6 +953,31 @@ async def do_deploy(job, name, yml, env, p, opts):
     else:
         st["skipped"].append(2)
         job.log("Skipped: Pull Images First is off")
+    # a rename: the old name gives up its containers and networks now (its volumes and folder stay), just before
+    # the new name starts, so names, ports and bridges are free and the downtime is as short as it can be
+    old_base = ""
+    if old:
+        po = old["p"]
+        old_base = f"cd {q(po['dir'])} && docker compose -p {q(old['name'])} " + " ".join(f"-f {q(f)}" for f in dict.fromkeys(po["files"]))
+        job.log(f"Stopping {old['name']}: its containers and networks are removed, its volumes and folder stay")
+        c0, t0_ = await stream_cmd(job, old_base + " down", timeout=300)
+        if c0 != 0:
+            msg = f"Couldn't stop {old['name']}: " + _plain_fail(t0_)
+            c1, _ = await stream_cmd(job, old_base + " up -d", timeout=600)
+            msg += f" {old['name']} was started again." if c1 == 0 else f" Starting {old['name']} again failed too."
+            await _tidy_dir(d, fname)
+            raise RuntimeError(msg + " Nothing runs under the new name.")
+
+    async def restore_old():
+        if not old:
+            return ""
+        job.log(f"Starting {old['name']} again under its old name")
+        c2, t2 = await stream_cmd(job, old_base + " up -d", timeout=600)
+        if c2 != 0:
+            return f" Starting {old['name']} again failed too: " + _plain_fail(t2)
+        job.log(f"{old['name']} is running again")
+        return f" {old['name']} was started again under its old name, as it was."
+
     # 4 + 5) networks, volumes, containers
     step(3)
 
@@ -959,6 +1021,7 @@ async def do_deploy(job, name, yml, env, p, opts):
         msg = _plain_fail(tail)
         if not p:
             msg += await scrap_new()
+            msg += await restore_old()
         else:
             msg += await put_back()
         raise RuntimeError(msg)
@@ -969,6 +1032,8 @@ async def do_deploy(job, name, yml, env, p, opts):
     if not opts["wait"]:
         st["skipped"].append(5)
         job.log("Skipped: Wait Until Running is off")
+        if old:
+            await finish_rename(job, old, name, d)
         return {"took": round(time.time() - t0), "dir": d}
     deadline, steady, shown, told = time.time() + 150, None, None, False
     base_rc, since = {}, time.time() - 5
@@ -1028,6 +1093,7 @@ async def do_deploy(job, name, yml, env, p, opts):
                 msg += " It can't write where it needs to: check the folder's owner, the volume, or a :ro on the mount."
             if not p:
                 msg += await scrap_new()
+                msg += await restore_old()
             else:
                 msg += await put_back()
             raise RuntimeError(msg)
@@ -1051,8 +1117,32 @@ async def do_deploy(job, name, yml, env, p, opts):
             msg = "Still starting after 2½ minutes: " + ", ".join(x.get("Service", "") for x in waiting) + "."
             if not p:
                 msg += await scrap_new()
+                msg += await restore_old()
             else:
                 msg += await put_back()
             raise RuntimeError(msg)
         await asyncio.sleep(3)
+    if old:
+        await finish_rename(job, old, name, d)
     return {"took": round(time.time() - t0), "dir": d, "running": up, "finished": fin}
+
+
+async def finish_rename(job, old, name, d):
+    """The new name runs: tidy the old folder and carry the history and Auto-Update settings over."""
+    po = old["p"]
+    if await _tidy_dir(po["dir"], posixpath.basename(po["files"][0]) if po["files"] else "docker-compose.yml"):
+        job.log(f"Removed {po['dir']}")
+    else:
+        job.log(f"Kept {po['dir']}: it holds files the containers wrote")
+    h_old = store.get(_hkey(old["name"])) or []
+    if h_old:
+        store.put(_hkey(name), ((store.get(_hkey(name)) or []) + h_old)[:HIST_KEEP])
+        store.drop(_hkey(old["name"]))
+    cfg = store.get("autoupdate") or {}
+    cts = cfg.get("cts") or {}
+    moved = {k: k.replace(old["name"] + "-", name + "-", 1) for k in cts if k.startswith(old["name"] + "-")}
+    if moved:
+        cfg["cts"] = {moved.get(k, k): v for k, v in cts.items()}
+        store.put("autoupdate", cfg)
+        job.log("Auto-Update settings moved to the new container names")
+    job.log(f"Renamed {old['name']} to {name}")

@@ -42,8 +42,7 @@
 
 .help-art figure { margin: 4px 0 20px; }
 .hshot { display: block; width: fit-content; max-width: 100%; padding: 0; border: 1px solid var(--border-2); background: var(--bg); cursor: zoom-in; }
-.hshot img { display: block; max-width: 100%; height: auto; opacity: 0; transition: opacity .18s ease; }
-.hshot img.in { opacity: 1; }   /* crops of a popup show at their real size */
+.hshot img { display: block; max-width: 100%; height: auto; background: var(--bg-2, var(--bg)); }   /* crops of a popup show at their real size; the box is kept while it loads */
 .hshot:hover { border-color: var(--accent); }
 .help-art figcaption { margin-top: 8px; font-size: 13px; color: var(--muted); }
 

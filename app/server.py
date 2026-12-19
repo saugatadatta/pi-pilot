@@ -22,6 +22,8 @@ import auth as auth_mod  # noqa: E402
 import autoupd  # noqa: E402
 import ctx  # noqa: E402
 import mailer  # noqa: E402
+import notifier  # noqa: E402
+import alerts  # noqa: E402
 import servers  # noqa: E402
 from host import KEY  # noqa: E402
 from jobs import appstore  # noqa: E402
@@ -73,7 +75,7 @@ async def main():
     ensure_key()
     app = App(os.path.join(HERE, "static"))
     app.middleware = middleware
-    for mod in (auth_mod, servers, api_core, api_docker, api_compose, api_units, api_net, api_maint, api_extra, autoupd, mailer):
+    for mod in (auth_mod, servers, api_core, api_docker, api_compose, api_units, api_net, api_maint, api_extra, autoupd, mailer, notifier, alerts):
         mod.register(app)
     servers.registry.load()
     for s in servers.registry.servers.values():

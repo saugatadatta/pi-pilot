@@ -77,6 +77,7 @@ class Server:
     def start(self):
         import api_extra
         import api_maint
+        import alerts
         import autoupd
 
         async def first():
@@ -85,7 +86,7 @@ class Server:
                 api_maint.attach_running_apt()
             except Exception as e:  # noqa: BLE001
                 log.info("%s: first contact: %s", self.name, e)
-        for fn in (self.live.run, api_maint.backup_scheduler, api_extra.health_loop, api_extra.undervolt_watch, api_extra.oc_watch, autoupd.scheduler, first):
+        for fn in (self.live.run, api_maint.backup_scheduler, api_extra.health_loop, api_extra.undervolt_watch, api_extra.oc_watch, autoupd.scheduler, alerts.loop, first):
             self.tasks.append(ctx.run_for(self, fn))
 
     async def stop(self):

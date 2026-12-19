@@ -4,12 +4,15 @@ import base64
 import datetime as dt
 import itertools
 import re
+import logging
 import time
 
 from host import host, q, HostError
 from jobs import jobs, store
 from live import live
 from web import HTTPError, SSE, json_response
+
+log = logging.getLogger("pipilot")
 
 CFG = "/boot/firmware/config.txt"
 TRY = "/boot/firmware/tryboot.txt"
@@ -336,8 +339,10 @@ async def health_loop():
                 else:
                     close_key(f"h:{c['area']}")
                 _ = key
-        except Exception:  # noqa: BLE001
-            pass
+            import alerts
+            await alerts.on_health(checks)
+        except Exception as e:  # noqa: BLE001
+            log.info("%s: health check: %s", srv.name, e)
         await asyncio.sleep(max(1, float((appstore.get("app_settings") or {}).get("health_min", 3))) * 60)
 
 

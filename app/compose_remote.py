@@ -241,9 +241,9 @@ def _free_ip(net, avoid):
     return None
 
 
-def _net_checks(cfg, name, cts, issues):
+def _net_checks(cfg, name, cts, issues, old=None):
     import ipaddress as _ip
-    mine_ct = {c["name"] for c in cts if c["project"] == name}
+    mine_ct = {c["name"] for c in cts if c["project"] in (name, old)}
     nets = _net_info()
     bridges = {x.get("ifname") for x in nets.values() if x.get("ifname")}
     routes = [(i, n) for i, n in _host_routes() if i not in bridges]      # Docker's own bridges, custom names included
@@ -443,11 +443,12 @@ def act_check(a):
             return {"docker_ok": False, "docker_err": "no services defined", "issues": issues}
         cts, nets, vols, imgs = _state()
         listen = _listening()
-        mine = lambda proj: proj == name
+        old = a.get("from") or None       # a rename: what the old name holds now is given up during the deploy
+        mine = lambda proj: proj in (name, old)
         vlab = _vol_labels()
         # A volume that is already on the server and isn't this Pi Pilot deployment's own: it may hold data.
         # Pi Pilot never decides about it (Compose would offer to recreate it, losing the data): the user does.
-        foreign = lambda real: real in vols and vlab.get(real, {}).get(LABEL) != name
+        foreign = lambda real: real in vols and vlab.get(real, {}).get(LABEL) not in (name, old)
         # deployment name
         if mode == "new" and any(c["project"] == name for c in cts):
             issues.append({"code": "name_taken", "kind": "bad"})
@@ -487,7 +488,7 @@ def act_check(a):
                     issues.append({"code": "net_missing", "kind": "bad", "net": key, "real": real, "have": sorted(x for x in nets if x not in ("host", "none"))})
             elif n.get("name") and real in nets and nets[real] and not mine(nets[real]):
                 issues.append({"code": "net_shared", "kind": "warn", "net": key, "real": real})
-        _net_checks(cfg, name, cts, issues)
+        _net_checks(cfg, name, cts, issues, old)
         # volumes
         for key, v in (cfg.get("volumes") or {}).items():
             real = v.get("name") or key
@@ -500,7 +501,7 @@ def act_check(a):
                                "owner": lab.get("com.docker.compose.project") or "", "by_pp": lab.get(LABEL) or ""})
         # folders and files on the server
         sdir = a.get("dir") or _os.path.join(STACKS, name)
-        done, rel_dirs = set(), []
+        done, rel_dirs, rel_any = set(), [], []
         for sn, s in services.items():
             for m in s.get("volumes") or []:
                 if m.get("type") != "bind":
@@ -518,6 +519,7 @@ def act_check(a):
                         local = _os.path.relpath(src, root)
                         break
                 if local is not None:
+                    rel_any.append("./" + local)
                     # ./something: lives in the deployment's own folder, which Pi Pilot writes
                     if local == "." or _os.path.exists(_os.path.join(sdir, local)):
                         continue
@@ -579,10 +581,10 @@ def act_check(a):
                 issues.append({"code": "save", "kind": "bad", "path": _os.path.join(STACKS, name)})
             # a folder left from an earlier deployment of this name: a failed new deploy tidies its folder, and
             # would take that deployment's kept files and backups with it
-            old = _os.path.join(STACKS, name)
-            if _os.path.isdir(old) and any(_os.path.exists(_os.path.join(old, f)) for f in
+            left = _os.path.join(STACKS, name)
+            if _os.path.isdir(left) and any(_os.path.exists(_os.path.join(left, f)) for f in
                                            ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml", ".env", ".pp-backup")):
-                issues.append({"code": "dir_used", "kind": "bad", "path": old})
+                issues.append({"code": "dir_used", "kind": "bad", "path": left})
         elif a.get("dir") and not _os.access(a["dir"], _os.W_OK):
             issues.append({"code": "save", "kind": "bad", "path": a["dir"]})
         # images: on the server already, or on the registry
@@ -603,6 +605,14 @@ def act_check(a):
                 issues.append({"code": "img_unknown", "kind": "warn", "svc": sn, "image": ref.strip(), "why": why,
                                # a short name Docker Hub refuses (401) is most likely a local build; a timeout or rate limit is just "couldn't check"
                                "local": "/" not in ref and "." not in ref.split(":")[0] and why == "Needs a login"})
+        if old:
+            # a rename: volumes Compose names <project>_<key> would start empty under the new name
+            for k, v in (cfg.get("volumes") or {}).items():
+                real = v.get("name") or k
+                if not v.get("external") and real == "%s_%s" % (name, k) and "%s_%s" % (old, k) in vols:
+                    issues.append({"code": "rename_vol", "kind": "bad", "vol": k, "real": "%s_%s" % (old, k), "new": real})
+            if rel_any:
+                issues.append({"code": "rename_rel", "kind": "bad", "path": sorted(set(rel_any))[0], "dir": _os.path.join(STACKS, old)})
         summary = {"services": len(services), "volumes": sum(1 for v in (cfg.get("volumes") or {}).values() if not v.get("external")),
                    "networks": sum(1 for k, n in (cfg.get("networks") or {}).items() if not n.get("external") and k != "default")
                    + (1 if any(not s.get("network_mode") and (not s.get("networks") or "default" in (s.get("networks") or {})) for s in services.values()) else 0),

@@ -84,7 +84,7 @@ function askCode() {
 let gResolve = null, gRun = null;
 function gdlg({ title, html = "", ok = "OK", cls = "btn primary", cancel = "Cancel", wide = false, run = null }) {
   if (gResolve) gResolve(false);
-  $("#gTitle").textContent = title; $("#gBody").innerHTML = html; $("#gErr").hidden = true;
+  $("#gTitle").textContent = title; $("#gTitle").hidden = !title; $("#gBody").innerHTML = html; $("#gErr").hidden = true;
   $("#gOk").textContent = ok; $("#gOk").className = cls; $("#gOk").hidden = !ok; $("#gOk").disabled = false;
   $("#gCancel").textContent = cancel || "Close"; $("#gDialog").classList.toggle("wide", wide);
   $("#gScrim").classList.add("on"); gRun = run;
@@ -96,12 +96,14 @@ function gdlg({ title, html = "", ok = "OK", cls = "btn primary", cancel = "Canc
 async function openAbout() {
   let a; try { a = await api("/api/about"); } catch (e) { return toast(e.message, "bad"); }
   const mark = $("#appBtn .pmark").outerHTML;
-  gdlg({ title: "About Pi Pilot", ok: "", cancel: "Close", html: `<div class="about">
+  gdlg({ title: "", ok: "", cancel: "Close", html: `<div class="about">
     <div class="about-head">${mark}<div><b>Pi <em>Pilot</em></b><span>Manage Linux servers from the browser, agentless over SSH</span></div></div>
     <dl class="about-facts">
       <div><dt>Version</dt><dd>${esc(a.version)}</dd></div>
       <div><dt>Build</dt><dd>${a.build ? esc(a.build.slice(0, 7)) : "Local copy"}</dd></div>
       <div><dt>Licence</dt><dd>${esc(a.license)} · free to use, change and share, with no warranty</dd></div>
+      <div><dt>Author</dt><dd>Saugata Datta + Opus 5.5</dd></div>
+      <div><dt>Website</dt><dd><a href="https://technochat.in/tutorials/" target="_blank" rel="noopener">Home</a></dd></div>
       <div><dt>GitHub</dt><dd><a href="${esc(a.repo)}" target="_blank" rel="noopener">${esc(a.repo.replace("https://", ""))}</a></dd></div>
       <div><dt>Python</dt><dd>${esc(a.python)}</dd></div>
     </dl>
@@ -368,6 +370,7 @@ async function loadSettings() {
     api("/api/app/key").then(k => { $("#keyLine").textContent = k.line; $("#keyFp").textContent = `Fingerprint ${k.fingerprint}`; $("#keyAside").textContent = `On ${k.used_by} Server${k.used_by === 1 ? "" : "s"}`; }).catch(() => {});
     loadUsers();
     loadMail();
+    loadNotify();
   }
   // after a refresh, come back to the section you were on (once: switching tabs later keeps your own scroll)
   if (!loadSettings.restored) {
@@ -581,8 +584,8 @@ $("#addUserBtn").addEventListener("click", () => {
 });
 
 // one switch per server: which servers a Read Only user may open
-function srvPick(sel) {
-  return `<div class="field srvpick"><span>Servers They Can Open <button type="button" class="linkbtn" data-pick-all>Select All</button></span><div class="pickrows">${
+function srvPick(sel, label = "Servers They Can Open") {
+  return `<div class="field srvpick"><span>${esc(label)} <button type="button" class="linkbtn" data-pick-all>Select All</button></span><div class="pickrows">${
     SERVERS.map(s => `<div class="pickrow">${dot(s)}<span><b>${esc(s.name)}</b><small>${esc(s.os || "")}</small></span><button type="button" class="switch" role="switch" aria-checked="${sel.includes(s.id)}" data-pick="${esc(s.id)}" aria-label="${esc(s.name)}"></button></div>`).join("")
     || `<p class="muted">No servers yet.</p>`}</div></div>`;
 }
@@ -593,6 +596,110 @@ $("#gBody").addEventListener("click", e => {
   if (e.target.closest("[data-pick-all]")) { const all = $$("#gBody [data-pick]"); const on = all.some(x => x.getAttribute("aria-checked") !== "true"); all.forEach(x => x.setAttribute("aria-checked", on)); }
 });
 $("#gBody").addEventListener("change", e => { if (e.target.name === "nurole") $("#nuSrv").hidden = e.target.value !== "ro"; });
+
+// ===================== Telegram and alerts =====================
+let NOTE = null;
+const AL_KINDS = [
+  ["autoupdate", "Automatic Container Updates", "One message per update run, even when Pi Pilot updates itself. Which outcomes count is set per container under Containers → Auto-Update."],
+  ["security", "Security Updates Installed", "When a server's own automatic security updates install something: which packages, and whether a restart is needed."],
+  ["weekly", "Weekly Update Report", "Waiting OS updates (security ones first), restart needed, and the week's container updates. Skipped when there's nothing to report."],
+  ["problems", "Problems And Recovery", "A red health check that lasts 10 minutes, and again once it's fixed. Each problem once; at most one message every 30 minutes per server."],
+];
+const DAYS = [["mon", "Monday"], ["tue", "Tuesday"], ["wed", "Wednesday"], ["thu", "Thursday"], ["fri", "Friday"], ["sat", "Saturday"], ["sun", "Sunday"]];
+async function loadNotify() { try { NOTE = await api("/api/app/notify"); renderNotify(); } catch (e) { toast(e.message, "bad"); } }
+function srvLabel(sv) {
+  if (!sv) return "All Servers";
+  const names = SERVERS.filter(s => sv.includes(s.id)).map(s => s.name);
+  return !names.length ? "No Servers" : names.length === SERVERS.length ? "All Servers" : names.length <= 2 ? names.join(", ") : `${names.length} Servers`;
+}
+function renderNotify() {
+  if (!NOTE) return;
+  const tg = NOTE.tg;
+  $("#tgToken").value = ""; $("#tgToken").placeholder = tg.has_token ? "Saved · paste a new one to change" : "123456789:AAH…";
+  $("#tgChat").value = tg.chat || "";
+  $("#tgAside").textContent = tg.ready ? `Set Up${tg.chat_name ? " · " + tg.chat_name : ""}` : tg.has_token ? "Chat Missing" : "Not Set Up";
+  $("#tgRemove").hidden = !tg.has_token;
+  const chan = (k, a, ch) => {
+    const ready = ch === "email" ? NOTE.smtp : tg.ready, on = a[ch];
+    const tip = ready ? "" : ch === "email" ? "Set up Email first" : "Set up Telegram first";
+    return `<button type="button" class="${on ? "on" : ""} ${!ready ? "off" : ""}" data-al-ch="${ch}" ${tip ? `data-tip="${tip}"` : ""}>${ch === "email" ? "Email" : "Telegram"}</button>`;
+  };
+  $("#alertRows").innerHTML = AL_KINDS.map(([k, name, txt]) => {
+    const a = NOTE.alerts[k];
+    return `<div class="alrow ${a.on ? "" : "is-off"}" data-kind="${k}"><span><b>${esc(name)}</b><small>${esc(txt)}</small></span>
+      <span class="alctl"><span class="tabs multi">${chan(k, a, "email")}${chan(k, a, "tg")}</span>
+      <button type="button" class="btn sm alsrv" data-al-srv data-tip="Which servers send this">${esc(srvLabel(a.servers))}</button>
+      <button type="button" class="switch" role="switch" aria-checked="${a.on}" data-al-on aria-label="${esc(name)}"></button></span></div>`;
+  }).join("") + `<div class="alrow alweek"><span><b>Weekly Report Time</b><small>The same moment for every server, by Pi Pilot's clock. Each server still sends its own report.</small></span>
+      <span class="alctl"><button type="button" class="select" id="alDay">${esc(DAYS.find(d => d[0] === NOTE.weekly.day)[1])}</button><input class="search plainin mono altime" id="alAt" value="${esc(NOTE.weekly.at)}" maxlength="5" aria-label="Time" spellcheck="false">
+      <button type="button" class="btn sm" id="alNow" data-tip="Send one server's report now, even with nothing to report">Send Now…</button></span></div>
+    <div class="mailfoot"><span class="mailnote"><svg class="ico"><use href="#i-bell"/></svg>Alerts also show in the bell as always. Email and Telegram are only sent for what's switched on here.</span><span class="btns"><button class="btn primary" id="alSave">Save</button></span></div>`;
+  $("#alertRows").dataset.day = NOTE.weekly.day;
+}
+function alForm() {
+  const alerts = {};
+  $$("#alertRows .alrow[data-kind]").forEach(r => {
+    const k = r.dataset.kind;
+    alerts[k] = { on: $("[data-al-on]", r).getAttribute("aria-checked") === "true", email: $('[data-al-ch="email"]', r).classList.contains("on"),
+      tg: $('[data-al-ch="tg"]', r).classList.contains("on"), servers: NOTE.alerts[k].servers };
+  });
+  return { alerts, weekly: { day: $("#alertRows").dataset.day, at: $("#alAt").value.trim() } };
+}
+$("#alertRows").addEventListener("click", async e => {
+  const row = e.target.closest(".alrow[data-kind]"), k = row?.dataset.kind;
+  const ch = e.target.closest("[data-al-ch]");
+  if (ch) {
+    if (ch.classList.contains("off")) return toast(ch.dataset.tip, "warn");
+    ch.classList.toggle("on"); return;
+  }
+  const on = e.target.closest("[data-al-on]");
+  if (on) { const v = on.getAttribute("aria-checked") !== "true"; on.setAttribute("aria-checked", v); row.classList.toggle("is-off", !v); return; }
+  if (e.target.closest("[data-al-srv]")) {
+    const cur = NOTE.alerts[k].servers || SERVERS.map(s => s.id);
+    const name = AL_KINDS.find(x => x[0] === k)[1];
+    gdlg({ title: name, ok: "Done", html: `<p>Which servers send this alert. New servers are included only while every server is on.</p>${srvPick(cur, "Servers")}`,
+      run: async b => { const ids = picked(b); NOTE.alerts[k].servers = ids.length === SERVERS.length ? null : ids; $("[data-al-srv]", row).textContent = srvLabel(NOTE.alerts[k].servers); } });
+    return;
+  }
+  if (e.target.closest("#alDay")) { pick($("#alDay"), DAYS, $("#alertRows").dataset.day, v => { $("#alertRows").dataset.day = v; $("#alDay").textContent = DAYS.find(d => d[0] === v)[1]; }); return; }
+  if (e.target.closest("#alNow")) {
+    if (!SERVERS.length) return toast("Add a server first", "warn");
+    rowMenu($("#alNow"), SERVERS.map(s => [s.id, s.name, "i-server"]), async id => {
+      toast("Sending the weekly report…");
+      try { const d = await api(`/api/alerts/weekly/now?s=${encodeURIComponent(id)}`, {}); toast(d.notes.join(" · ") || "Sent", "ok"); } catch (err) { toast(err.message, "bad"); }
+    });
+    return;
+  }
+  if (e.target.closest("#alSave")) {
+    const b = $("#alSave"); b.disabled = true;
+    try { NOTE = await api("/api/app/notify", alForm()); renderNotify(); toast("Alerts saved", "ok"); } catch (err) { toast(err.message, "bad"); } finally { b.disabled = false; }
+  }
+});
+const tgForm = () => ({ token: $("#tgToken").value.trim(), chat: $("#tgChat").value.trim(), chat_name: $("#tgChat").dataset.name || "" });
+$("#tgChat").addEventListener("input", () => { delete $("#tgChat").dataset.name; });
+$("#tgFind").onclick = async () => {
+  const b = $("#tgFind"), t = b.textContent; b.disabled = true; b.textContent = "Looking…";
+  try {
+    const d = await api("/api/app/notify/tg/chats", { token: $("#tgToken").value.trim() }), box = $("#tgChats");
+    if (!d.chats.length) { box.hidden = true; return toast(`No messages yet: send @${d.bot || "your bot"} any message in Telegram, then try again`, "warn"); }
+    const use = c => { $("#tgChat").value = c.id; $("#tgChat").dataset.name = c.name; box.hidden = true; toast(`Chat ${c.name} picked: Save to keep it`, "ok"); };
+    if (d.chats.length === 1) return use(d.chats[0]);
+    box.innerHTML = `<span><b>Pick A Chat</b><small>Chats that messaged @${esc(d.bot)} lately.</small></span><span class="tgpick">${d.chats.map((c, i) => `<button type="button" class="btn sm" data-tgc="${i}">${esc(c.name)} <small>${esc(c.type)}</small></button>`).join("")}</span>`;
+    box.hidden = false; box.onclick = e => { const x = e.target.closest("[data-tgc]"); if (x) use(d.chats[+x.dataset.tgc]); };
+  } catch (e) { toast(e.message, "bad"); } finally { b.disabled = false; b.textContent = t; }
+};
+$("#tgSave").onclick = async () => {
+  const b = $("#tgSave"); b.disabled = true;
+  try { NOTE = await api("/api/app/notify", { tg: tgForm() }); renderNotify(); toast("Telegram settings saved", "ok"); } catch (e) { toast(e.message, "bad"); } finally { b.disabled = false; }
+};
+$("#tgTest").onclick = async () => {
+  const b = $("#tgTest"), t = b.textContent; b.disabled = true; b.textContent = "Sending…";
+  try { await api("/api/app/notify/tg/test", tgForm()); toast("Test message sent: check Telegram", "ok"); } catch (e) { toast(e.message, "bad"); } finally { b.disabled = false; b.textContent = t; }
+};
+$("#tgRemove").onclick = async () => {
+  if (!await gdlg({ title: "Remove Telegram?", html: "<p>The bot token and chat are forgotten. Alerts keep going by email where that's switched on.</p>", ok: "Remove", cls: "btn danger" })) return;
+  try { NOTE = await api("/api/app/notify", { tg: { remove: true } }); renderNotify(); toast("Telegram removed", "ok"); } catch (e) { toast(e.message, "bad"); }
+};
 
 // ===================== Add Server =====================
 const ADD = { busy: false, job: null, fp: "", es: null };

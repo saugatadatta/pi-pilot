@@ -12,6 +12,7 @@ import time
 
 import imgcheck
 import mailer
+import notifier
 from api_docker import NAME_RX
 from api_extra import notify
 from ctx import current
@@ -134,8 +135,72 @@ def _entry(r, steps, why):
             "took": took, "why": why, "steps": steps}
 
 
-async def _finish(entries, quiet, why, started, cfg, job=None, checked=0):
-    """Save history, raise notifications and send the email for one finished run."""
+def _note_history(entries, note):
+    """Add the email line to runs that are already in the history (kept back while Pi Pilot updated itself)."""
+    keys = {(e["ct"], round(e["t"])) for e in entries}
+    hist = store.get("au_hist") or []
+    for h in hist:
+        if (h.get("ct"), round(h.get("t", 0))) in keys:
+            h.setdefault("steps", []).append({"s": h.get("took", 0), "m": note[0], "k": note[1]})
+    store.put("au_hist", hist)
+
+
+def _tg_text(server, pick, started):
+    title, _ = mailer.headline(server, pick)
+    lines = []
+    for e in sorted(pick, key=lambda x: ({"failed": 0, "rolledback": 1, "updated": 2}.get(x["res"], 3), x["ct"])):
+        label = mailer.RES.get(e["res"], (e["res"].title(), ""))[0]
+        ver = f' · {e.get("from") or "?"} → {e.get("to") or "?"}' if e.get("to") and e.get("to") != e.get("from") else ""
+        mark = {"updated": "✅", "failed": "🔴", "rolledback": "🟠"}.get(e["res"], "🔵")
+        lines.append(f"{mark} <b>{notifier.esc(e['ct'])}</b>: {label}{notifier.esc(ver)}")
+    when = mailer._when(started)
+    return f"<b>{notifier.esc(title)}</b>\nAutomatic updates · check at {notifier.esc(when)}\n" + "\n".join(lines) + notifier.tg_link()
+
+
+async def _mail(pick, started, job=None):
+    """One message for a whole run (email and/or Telegram). Entries marked _held were saved before Pi Pilot replaced itself."""
+    srv = current()
+    mail_on, tg_on = notifier.wants("autoupdate", srv.id)
+    if not pick or not (mail_on or tg_on):
+        for e in pick:
+            e.pop("_held", None)
+        return
+    subject, body, text = mailer.render(srv.name, pick, started, time.time() - started, mailer.settings().get("link", ""))
+    notes = await notifier.deliver("autoupdate", srv.id, email=(subject, body, text), tg=_tg_text(srv.name, pick, started),
+                                   force=(mail_on, tg_on))
+    old = [e for e in pick if e.pop("_held", False)]
+    for note in notes:
+        for e in pick:
+            if e not in old:
+                e["steps"].append({"s": e["took"], "m": note[0], "k": note[1]})
+        if old:
+            _note_history(old, note)
+        if job:
+            job.log(note[0])
+
+
+def _take_held():
+    """Results an earlier run kept back so they go out in one email with Pi Pilot's own update."""
+    h = store.get("au_mail_hold") or {}
+    if h:
+        store.drop("au_mail_hold")
+    return [dict(e, _held=True) for e in h.get("entries") or []], h.get("started")
+
+
+HOLD_MAX = 45 * 60     # a held email goes out on its own if Pi Pilot's own update never reports back
+
+
+async def send_stale_hold():
+    h = store.get("au_mail_hold") or {}
+    if h and not (store.get("au_pending") or {}).get("base") and time.time() - h.get("t", 0) > HOLD_MAX:
+        held, started = _take_held()
+        await _mail(held, started or time.time())
+
+
+async def _finish(entries, quiet, why, started, cfg, job=None, checked=0, hold=False, held=False):
+    """Save history, raise notifications and send the email for one finished run.
+    hold: Pi Pilot replaces itself next, so keep this run's email back and send it with that result.
+    held: this is that result, so add what was kept back and send one email."""
     srv = current()
     real = [e for e in entries if e["res"] in ("updated", "downloaded", "rolledback", "failed")]
     if not real and (why == "manual" or time.time() - max([h["t"] for h in history() if h["ct"] == "*"] or [0]) > 20 * 3600):
@@ -155,17 +220,19 @@ async def _finish(entries, quiet, why, started, cfg, job=None, checked=0):
         m = effective(cfg, e["ct"])["mail"]
         if (e["res"] == "updated" and m["done"]) or (e["res"] in ("failed", "rolledback") and m["fail"]) or (e["res"] == "downloaded" and m["wait"]):
             pick.append(e)
-    if pick and mailer.configured():
-        subject, body, text = mailer.render(srv.name, pick, started, time.time() - started, mailer.settings().get("link", ""))
-        try:
-            await mailer.send(subject, body, text)
-            note = ("Email sent", "muted")
-        except RuntimeError as err:
-            note = (f"Email not sent: {err}", "bad")
-        for e in pick:
-            e["steps"].append({"s": e["took"], "m": note[0], "k": note[1]})
-        if job:
-            job.log(note[0])
+    if hold:
+        if pick:
+            store.put("au_mail_hold", {"t": time.time(), "started": started,
+                                       "entries": [{k: v for k, v in e.items() if k != "ref"} for e in pick]})
+            for e in pick:
+                e["steps"].append({"s": e["took"], "m": "Email waits for Pi Pilot's own update, so one email covers the whole run", "k": "muted"})
+            if job:
+                job.log("The email waits for Pi Pilot's own update, so one email covers the whole run")
+    else:
+        if held:
+            old, first = _take_held()
+            pick, started = old + pick, min(started, first or started)
+        await _mail(pick, started, job)
     add_history(real)
     names = lambda res: ", ".join(e["ct"] for e in real if e["res"] in res and not e.get("self"))  # noqa: E731   (Pi Pilot's own hand-off isn't "waiting for you")
     if names(("updated",)):
@@ -217,9 +284,15 @@ async def _run(job, items, why, cfg):
     if done < len(items):
         raise RuntimeError("The update run on the server stopped early" + (f" (exit code {code})" if code else "") +
                            (": python3 isn't installed there" if code == 127 else ""))
-    await _finish(entries, quiet, why, started, cfg, job, checked=len(items))
+    await _finish(entries, quiet, why, started, cfg, job, checked=len(items), hold=bool(self_wait))
     if self_wait:
-        await start_self(self_wait, why)
+        try:
+            await start_self(self_wait, why)
+        except RuntimeError as err:
+            fail = {"t": time.time(), "ct": self_wait["name"], "res": "failed", "from": "", "to": "", "took": 0, "why": why,
+                    "steps": [{"s": 0, "m": str(err), "k": "bad"}]}
+            await _finish([fail], [], why, started, cfg, job, checked=1, held=True)
+            raise
         job.log("Pi Pilot's own update runs on its own now: Pi Pilot restarts in a moment")
     return {"updated": [e["ct"] for e in entries if e["res"] == "updated"], "problems": [e["ct"] for e in entries if e["res"] in ("failed", "rolledback")],
             "downloaded": [e["ct"] for e in entries if e["res"] == "downloaded"], "checked": len(items)}
@@ -264,6 +337,7 @@ async def start_self(item, why):
 async def check_pending():
     p = store.get("au_pending") or {}
     if not p.get("base"):
+        await send_stale_hold()
         return
     r = await host.run(f"cat {q(p['base'] + '.log')} 2>/dev/null", timeout=20)
     lines = [ln for ln in r.out.splitlines() if ln.startswith("{")]
@@ -289,7 +363,7 @@ async def check_pending():
         entry["steps"].append({"s": entry["took"], "m": "Pi Pilot wasn't replaced", "k": "bad"})
     store.put("au_pending", {})
     await host.run(f"rm -f {q(p['base'] + '.py')} {q(p['base'] + '.log')}", timeout=20)
-    await _finish([entry], [], entry["why"], entry["t"], load(), checked=1)
+    await _finish([entry], [], entry["why"], entry["t"], load(), checked=1, held=True)
 
 
 # ---------------- the schedule ----------------

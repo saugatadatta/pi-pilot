@@ -566,3 +566,23 @@ body.ro #s-servers, body.ro #s-key, body.ro #s-watch, body.ro #s-users, body.ro 
 /* links in settings and About: accent colour, no underline, same after a visit */
 #aboutRepo, #aboutRepo:visited, .about a, .about a:visited { color: var(--accent); text-decoration: none; font-weight: 600; }
 #aboutRepo:hover, .about a:hover { filter: brightness(1.15); }
+
+/* ---------- Telegram and Alerts ---------- */
+.mailin .btn { flex: none; }
+.tgchats { align-items: center; background: var(--raised); }
+.tgpick { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.tgpick small { color: var(--muted); margin-left: 4px; }
+.alertrows .alrow > span:first-child { min-width: 0; }
+.alertrows .alrow.is-off > span:first-child b { color: var(--muted); }
+.alctl { display: flex; align-items: center; gap: 10px; flex: none; }
+.alctl .tabs.multi button.off { color: var(--faint); cursor: not-allowed; }
+.alctl .alsrv { min-width: 112px; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alctl .select { min-width: 132px; }
+.alctl .altime { width: 72px; flex: none; text-align: center; }
+.alertrows .mailfoot { align-items: center; background: var(--raised); }
+@media (max-width: 860px) {
+  .alertrows .alrow { flex-direction: column; align-items: stretch; gap: 10px; }
+  .alctl { flex-wrap: wrap; }
+  .alctl .switch { margin-left: auto; }
+  .mailin { width: 100%; }
+}

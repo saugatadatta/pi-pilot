@@ -39,12 +39,18 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   explanation and, where possible, a one-click fix. Deploy then pulls images with progress, starts everything and waits
   until it keeps running (and passes its health check, where it has one). Everything it makes is tagged with the
   deployment's name; stacks made by Compose or Portainer open from the container's menu (Portainer ones view-only).
+  Pi Pilot's own deployments can be renamed by redeploying under a new name: volumes are kept, and the old one comes
+  back if the new one fails.
 - **Automatic container updates.** Per container, or one setting for all: check the registry hourly, every 6 hours,
   daily or weekly, then either **download only** (only the newest image is kept, earlier downloads nothing uses are
   deleted) or **download and redeploy** (Compose containers with `docker compose up -d`, others recreated with exactly
   the same ports, volumes, networks and settings). If the new container doesn't keep running or fails its health
   check, the old one is put back. The old image is removed only after a successful update. Every run is kept in a
-  history for 90 days, and an email report can go out through your SMTP server. Public registries only.
+  history for 90 days, and one report per run (even when Pi Pilot updates itself) can go out by email or Telegram.
+  Public registries only.
+- **Email and Telegram alerts, never a flood.** Per alert and per server: automatic container updates, security
+  updates the server installed by itself, a weekly update report, and problems from the health check (sent once
+  after 10 minutes, and again when fixed, at most one message every 30 minutes per server).
 - **fwknop port knocking.** For servers whose SSH port stays closed until a signed fwknop packet opens it. Read the
   keys from the fwknop client's QR code.
 - **Built-in help.** The **?** beside your initial (or F1) opens Help at the screen you are on: every screen explained,
@@ -147,8 +153,8 @@ or a failed service. Everything that changes a server asks for confirmation firs
   change anything, open a terminal, see App Settings, server accounts and sign-ins, or backups, and never get a
   server's address, port, sign-in user or fwknop settings: IP and MAC addresses are blanked in everything they're
   sent, live streams included. The server enforces all of this, not just the page.
-- No server passwords are stored. The SMTP password for email reports is the one exception: it is kept encrypted
-  with a key in the data folder and never sent back to the page.
+- No server passwords are stored. The SMTP password and the Telegram bot token are the exceptions: they are kept
+  encrypted with a key in the data folder and never sent back to the page.
 - Pi Pilot never redeploys its own container unless you turn that on (it asks you to confirm, since nothing is left
   to roll it back); by default it only downloads its own new image. Secrets in command lines (tokens, passwords) are masked before they reach the page;
   Read Only users see container environment variable names only.
@@ -182,6 +188,8 @@ app/                 the app: Python backend (asyncio + asyncssh) and the page (
   api_*.py           one file per area: processes, containers, units, network, maintenance …
   autoupd.py         automatic container updates: settings, schedule, history (au_remote.py runs on the server)
   mailer.py          email settings and the update report
+  notifier.py        Telegram, and which alerts go where
+  alerts.py          security-update, weekly-report and problem alerts
   auth.py            users, sessions, two-step sign-in
   static/            shell (tabs), app screens, sign-in page, vendor libraries (xterm.js, jsQR)
     help/            the built-in Help: topics (help.js), window (help-ui.js) and screenshots (img/)
