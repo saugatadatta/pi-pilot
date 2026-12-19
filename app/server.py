@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import os
+import signal
 import sys
 import warnings
 
@@ -84,8 +85,19 @@ async def main():
     servers.registry.start_all()
     srv = await asyncio.start_server(app.handle, BIND, LISTEN, limit=1 << 20)
     log.info("Pi Pilot listening on %s:%s, managing %d server(s)", BIND, LISTEN, len(servers.registry.servers))
+    # Docker stops a container with SIGTERM: finish at once and cleanly (exit 0), not by being killed
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except (NotImplementedError, RuntimeError):
+            pass      # Windows test copy
     async with srv:
-        await srv.serve_forever()
+        waiter = asyncio.create_task(stop.wait())
+        serving = asyncio.create_task(srv.serve_forever())
+        await asyncio.wait({waiter, serving}, return_when=asyncio.FIRST_COMPLETED)
+        log.info("Pi Pilot stopping")
 
 
 if __name__ == "__main__":

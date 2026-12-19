@@ -89,6 +89,8 @@ def mb(n):
 def nice(err):
     """Docker's start errors are long chains: keep the part a person needs."""
     err = str(err)
+    if err in ("timed out", "The read operation timed out"):
+        return "Docker didn't answer in time"
     for mark in ("error during container init: ", "exec format error", "OCI runtime create failed: "):
         if mark in err:
             tail = err.split(mark, 1)[1] if mark.endswith(": ") else mark
@@ -248,37 +250,137 @@ def clone_body(c, old_img, ref):
     return body, {k: v for k, v in eps.items() if k not in first}
 
 
+def state(ref):
+    """The container's State; None when Docker has no such container. Raises OSError when Docker doesn't answer."""
+    try:
+        return dk("GET", f"/containers/{u(ref)}/json", timeout=30)["State"]
+    except DockerError:
+        return None
+
+
+def stop_ct(ct, cid):
+    """Stop it, and be sure it has stopped. Docker sometimes confirms a stop late or not at all,
+    so when the call fails or times out, the container's own state decides."""
+    try:
+        dk("POST", f"/containers/{u(cid)}/stop?t=30", ok=(204, 304), timeout=75)
+        return
+    except (DockerError, OSError) as e:
+        first = nice(e) or "no answer"
+    killed = False
+    for i in range(45):
+        try:
+            st = state(cid)
+        except OSError:
+            st = {"Running": True}
+        if st is None:
+            raise DockerError("The old container disappeared while stopping")
+        if not st.get("Running"):
+            step(ct, "Docker didn't confirm the stop, so Pi Pilot forced it; it has stopped" if killed
+                 else f"Docker was slow to confirm the stop ({first}), but it has stopped", "muted")
+            return
+        if i == 5:
+            try:
+                dk("POST", f"/containers/{u(cid)}/kill", ok=(204, 304, 409), timeout=30)
+                killed = True
+            except (DockerError, OSError):
+                pass
+        time.sleep(2)
+    raise DockerError(f"Docker didn't stop the old container ({first})")
+
+
+def running_soon(ref, secs=30):
+    end = time.time() + secs
+    while time.time() < end:
+        time.sleep(2)
+        try:
+            st = state(ref)
+        except OSError:
+            continue
+        if st and st.get("Running") and not st.get("Restarting"):
+            return True
+    return False
+
+
+def put_back(ct, old_id, name, new_id, renamed):
+    """Bring the old container back. Every step is tried even when one before it fails,
+    so the old container always gets its start."""
+    if new_id:
+        try:
+            dk("DELETE", f"/containers/{u(new_id)}?force=1", ok=(204, 404), timeout=60)
+        except (DockerError, OSError) as e:
+            step(ct, f"Couldn't remove the new container: {nice(e)}", "warn")
+    if renamed:
+        try:
+            dk("POST", f"/containers/{u(old_id)}/rename?name={u(name)}", ok=(204,), timeout=30)
+        except (DockerError, OSError) as e:
+            step(ct, f"Couldn't give the old container its name back: {nice(e)}", "warn")
+    try:
+        dk("POST", f"/containers/{u(old_id)}/start", ok=(204, 304), timeout=90)
+    except (DockerError, OSError) as e:
+        step(ct, f"Couldn't start the old container again: {nice(e)}", "bad")
+        return False
+    if running_soon(old_id):
+        step(ct, "Rolled back: the old container is running again", "warn")
+        return True
+    step(ct, "The old container was started again but isn't staying up", "bad")
+    return False
+
+
+def ensure_running(ct, name, old_id):
+    """Last check after a failed redeploy: something called NAME must be running. If not, start the old container."""
+    try:
+        st = state(name)
+        if st and st.get("Running"):
+            return
+        old = state(old_id)
+    except OSError:
+        step(ct, f"Docker isn't answering: check that {name} is running", "bad")
+        return
+    if old is None:
+        step(ct, f"Nothing called {name} is running and the old container is gone: start it yourself", "bad")
+        return
+    if old.get("Running"):
+        return
+    try:
+        dk("POST", f"/containers/{u(old_id)}/start", ok=(204, 304), timeout=90)
+        if running_soon(old_id):
+            step(ct, "Started the old container again, so it isn't left stopped", "warn")
+            return
+    except (DockerError, OSError):
+        pass
+    step(ct, f"Couldn't start the old container again: start {name} yourself", "bad")
+
+
 def redeploy_clone(ct, c, old_img, ref, it):
     name = c["Name"].lstrip("/")
     body, more = clone_body(c, old_img, ref)
     parked = f"{name}-pp-old-{int(time.time())}"
     step(ct, "Recreating with the same settings: ports, volumes, networks, environment, restart policy")
-    dk("POST", f"/containers/{u(name)}/stop?t=30", ok=(204, 304), timeout=90)
-    dk("POST", f"/containers/{u(c['Id'])}/rename?name={u(parked)}", ok=(204,))
-    new_id = None
+    new_id, renamed = None, False
     try:
+        stop_ct(ct, c["Id"])
+        dk("POST", f"/containers/{u(c['Id'])}/rename?name={u(parked)}", ok=(204,), timeout=30)
+        renamed = True
         new_id = dk("POST", f"/containers/create?name={u(name)}", body, ok=(201,))["Id"]
         for n, ep in more.items():
             dk("POST", f"/networks/{u(n)}/connect", {"Container": new_id, "EndpointConfig": ep}, ok=(200,))
         dk("POST", f"/containers/{u(new_id)}/start", ok=(204, 304))
         step(ct, "New container started")
         why = wait_ok(name, it.get("health"))
-    except DockerError as e:
-        why = nice(e)
+    except (DockerError, OSError, KeyError, ValueError) as e:
+        why = nice(e) or "Docker didn't answer"
     if why is True:
         step(ct, "Healthy and running" if it.get("health") and has_health(name) else "Still running after 15 s", "ok")
-        dk("DELETE", f"/containers/{u(c['Id'])}", ok=(204, 404))
+        try:
+            dk("DELETE", f"/containers/{u(c['Id'])}", ok=(204, 404), timeout=60)
+        except (DockerError, OSError):
+            step(ct, f"Couldn't remove the old container ({parked}): remove it yourself", "warn")
         return True
     step(ct, why, "bad")
-    if not it.get("rollback"):
+    if not it.get("rollback") and new_id:
         step(ct, "Roll-back is off: the new container is left as it is, the old one is kept stopped as " + parked, "warn")
         return why
-    if new_id:
-        dk("DELETE", f"/containers/{u(new_id)}?force=1", ok=(204, 404))
-    dk("POST", f"/containers/{u(c['Id'])}/rename?name={u(name)}", ok=(204,))
-    dk("POST", f"/containers/{u(c['Id'])}/start", ok=(204, 304))
-    step(ct, "Rolled back: the old container is running again", "warn")
-    return "rolledback:" + why
+    return ("rolledback:" + why) if put_back(ct, c["Id"], name, new_id, renamed) else why
 
 
 def redeploy_compose(ct, c, old_img, ref, it, base):
@@ -289,8 +391,8 @@ def redeploy_compose(ct, c, old_img, ref, it, base):
         compose_up(c, labels, base)
         step(ct, "New container started")
         why = wait_ok(name, it.get("health"))
-    except (DockerError, subprocess.TimeoutExpired) as e:
-        why = nice(e)
+    except (DockerError, OSError, subprocess.TimeoutExpired) as e:
+        why = nice(e) or "Docker didn't answer"
     if why is True:
         step(ct, "Healthy and running" if it.get("health") and has_health(name) else "Still running after 15 s", "ok")
         return True
@@ -299,12 +401,12 @@ def redeploy_compose(ct, c, old_img, ref, it, base):
         return why
     # put the old image back under the tag, and let Compose recreate it again
     tag = ref.rsplit(":", 1) if ":" in ref.rsplit("/", 1)[-1] else (ref, "latest")
-    dk("POST", f"/images/{u(old_img['Id'])}/tag?repo={u(tag[0])}&tag={u(tag[1])}", ok=(201,))
     try:
+        dk("POST", f"/images/{u(old_img['Id'])}/tag?repo={u(tag[0])}&tag={u(tag[1])}", ok=(201,))
         compose_up(c, labels, base)
         back = wait_ok(name, False, 45)
-    except (DockerError, subprocess.TimeoutExpired) as e:
-        back = str(e)
+    except (DockerError, OSError, subprocess.TimeoutExpired) as e:
+        back = nice(e) or "Docker didn't answer"
     step(ct, "Rolled back: the old image is in use again" if back is True else f"Roll-back didn't work either: {back}", "warn" if back is True else "bad")
     return "rolledback:" + why
 
@@ -313,6 +415,7 @@ def run_one(it, self_id, detached, base):
     name = ct = it["name"]
     T0[ct] = time.time()
     res = {"ev": "result", "ct": ct, "res": "failed", "from": "", "to": "", "ref": ""}
+    old_id = None     # set once a running container is about to be replaced
     try:
         c = dk("GET", f"/containers/{u(name)}/json")
         ref = res["ref"] = c["Config"]["Image"]
@@ -380,7 +483,11 @@ def run_one(it, self_id, detached, base):
         use_compose = labels.get("com.docker.compose.service") and files and all(os.path.isfile(f) for f in files) and base
         if labels.get("com.docker.compose.service") and not use_compose:
             step(ct, "Its Compose files aren't readable here, so it's recreated with the same settings instead", "muted")
+        old_id = c["Id"]
         ok = redeploy_compose(ct, c, old_img, ref, it, base) if use_compose else redeploy_clone(ct, c, old_img, ref, it)
+        if ok is not True:
+            ensure_running(ct, name, old_id)
+        old_id = None
         if ok is True:
             if it.get("prune", True):
                 try:
@@ -394,7 +501,9 @@ def run_one(it, self_id, detached, base):
             return dict(res, res="updated")
         return dict(res, res="rolledback" if str(ok).startswith("rolledback:") else "failed")
     except (DockerError, OSError, subprocess.TimeoutExpired, KeyError, ValueError) as e:
-        step(ct, f"Stopped: {e}", "bad")
+        step(ct, f"Stopped: {nice(e) or 'Docker did not answer'}", "bad")
+        if old_id:
+            ensure_running(ct, name, old_id)
         return res
 
 
