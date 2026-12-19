@@ -710,8 +710,9 @@ $("#alertRows").addEventListener("click", async e => {
       run: async b => { const ids = picked(b); NOTE.alerts[k].servers = ids.length === SERVERS.length ? null : ids; $("[data-al-srv]", row).textContent = srvLabel(NOTE.alerts[k].servers); } });
     return;
   }
-  if (e.target.closest("#alDay")) { pick($("#alDay"), DAYS, $("#alertRows").dataset.day, v => { $("#alertRows").dataset.day = v; $("#alDay").textContent = DAYS.find(d => d[0] === v)[1]; }); return; }
+  if (e.target.closest("#alDay")) { e.stopPropagation(); pick($("#alDay"), DAYS, $("#alertRows").dataset.day, v => { $("#alertRows").dataset.day = v; $("#alDay").textContent = DAYS.find(d => d[0] === v)[1]; }); return; }
   if (e.target.closest("#alNow")) {
+    e.stopPropagation();       // or the page's click-elsewhere handler closes the list as it opens
     if (!SERVERS.length) return toast("Add a server first", "warn");
     rowMenu($("#alNow"), SERVERS.map(s => [s.id, s.name, "i-server"]), async id => {
       toast("Sending the weekly report…");
