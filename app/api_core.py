@@ -218,7 +218,11 @@ def register(app):
         import sclock
         r = await host.run("date '+%s %z %Z'", timeout=10)
         epoch, z, abbr = (r.out.split() + ["", "", ""])[:3]
-        d = await device_info()
+        c = current().cache.get("clock")
+        moved = bool(c and z and c.get("z") != z)     # the zone was changed outside Pi Pilot
+        if moved:
+            await sclock.zone(force=True)
+        d = await device_info(force=moved)
         return json_response({"epoch": int(epoch or 0), "z": z, "abbr": abbr, "tz": d.get("tz") or "", "ntp": d.get("ntp") == "yes",
                               "name": current().name, "by": "server" if sclock.by_server() else "pp", "pp": sclock.own()})
 
@@ -727,6 +731,7 @@ sed -i "s/^127\\.0\\.1\\.1.*/127.0.1.1\\t{name}/" /etc/hosts""", sudo=True, time
             if tz not in r.out.split():
                 raise HTTPError(400, "Unknown time zone")
             await host.run(f"timedatectl set-timezone {q(tz)}", sudo=True, timeout=15, check=True, what="Time zone")
+            current().cache.pop("clock", None)      # schedules and emails pick up the new zone at once
         else:
             raise HTTPError(400, "Unknown setting")
         _ic()["t"] = 0

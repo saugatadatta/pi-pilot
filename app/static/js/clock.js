@@ -40,4 +40,5 @@ function schedWall() {
   return new Date(g("year"), g("month") - 1, g("day"), g("hour"), g("minute"), g("second"));
 }
 const zoneTag = () => CLOCK.ok ? `<span class="zonetag" data-tip="${esc(CLOCK.by === "pp" ? "Pi Pilot's clock" : `${CLOCK.name || "This server"}'s clock`)}: schedules go by it">${esc(schedZone())}</span>` : "";
-clockLoad(); setInterval(clockTick, 1000); setInterval(clockLoad, 10 * 60000);
+clockLoad(); setInterval(clockTick, 1000); setInterval(clockLoad, 2 * 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) clockLoad(); });
