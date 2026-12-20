@@ -516,15 +516,16 @@ async function loadUsers() {
 function renderSecurity() {
   $$("[data-sec-set]").forEach(b => { b.innerHTML = esc(label(b.dataset.secSet, SEC[b.dataset.secSet])) + ico("chev"); });
   const c = SEC.code || {}, all = Object.keys(c).length, on = Object.values(c).filter(Boolean).length;
-  $("#codeReq").innerHTML = esc(!all ? "…" : on === all ? "All Tasks" : on ? `${on} Of ${all} Tasks` : "Only Security Settings") + ico("chev");
+  const row = $(".coderow"); row.classList.toggle("part", !!all && on > 0 && on < all); row.classList.toggle("none", !!all && on === 0);
+  $("#codeReq").dataset.tip = !all ? "" : on === all ? "Every task asks for a code" : on ? `${on} of ${all} tasks ask for a code` : "No task asks: only security settings do";
 }
-// Which task groups ask for a fresh code: a popup, grouped, all on by default. Saving it always asks for a code.
+// Which tasks ask for a fresh code: a popup, in groups, all on by default. Saving it always asks for a code.
 const cgWarn = b => { const off = $$("[data-cg]", b).filter(x => x.getAttribute("aria-checked") !== "true").length;
-  const w = $(".cgwarn", b); w.hidden = !off; w.querySelector("b").textContent = off === 1 ? "1 group won't ask" : `${off} groups won't ask`; };
+  const w = $(".cgwarn", b); w.hidden = !off; w.querySelector("b").textContent = off === 1 ? "1 task won't ask" : `${off} tasks won't ask`; };
 $("#codeReq").addEventListener("click", () => {
   const c = SEC.code || {};
-  gdlg({ title: "Code Required For", ok: "Save", wide: true,
-    html: `<p>These changes ask for a fresh code from your authenticator app, if the last one is more than 5 minutes old. Signing in and looking never ask.</p>
+  gdlg({ title: "Code (OTP) Required For", ok: "Save", wide: true,
+    html: `<p>These changes ask for a fresh code (OTP) from your authenticator app, if the last one is more than 5 minutes old. Signing in and looking never ask.</p>
       <div class="cglist">${CG.map(([t, g]) => `<div class="cghead"><span>${esc(t)}</span><button type="button" class="linkbtn" data-cg-all>All On</button></div>${
         g.map(([k, n, d]) => `<div class="cgrow"><span><b>${esc(n)}</b><small>${esc(d)}</small></span><button type="button" class="switch" role="switch" aria-checked="${c[k] !== false}" data-cg="${esc(k)}" aria-label="${esc(n)}"></button></div>`).join("")}`).join("")}</div>
       <p class="cgwarn" hidden><svg class="ico"><use href="#i-alert"/></svg><span><b></b> for a code: anyone at a signed-in admin's open browser can make those changes.</span></p>

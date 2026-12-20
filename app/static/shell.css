@@ -615,3 +615,13 @@ body.ro #s-servers, body.ro #s-key, body.ro #s-watch, body.ro #s-users, body.ro 
 #gDialog p.cgwarn b { color: inherit; }
 #gDialog p.cgnote { color: var(--muted); }
 .cgwarn .ico, .cgnote .ico { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+
+.rows > div.coderow { background: var(--ok-soft); }
+.rows > div.coderow.part { background: var(--warn-soft); }
+.rows > div.coderow.none { background: var(--bad-soft); }
+.coderow b { display: flex !important; align-items: center; gap: 7px; }
+.coderow b .ico { width: 15px; height: 15px; color: var(--ok); }
+.coderow.part b .ico { color: var(--warn); }
+.coderow.none b .ico { color: var(--bad); }
+.codectl { display: inline-flex; align-items: center; gap: 10px; }
+@media (max-width: 760px) { .codectl { justify-content: space-between; } }

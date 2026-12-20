@@ -143,7 +143,7 @@
           <div><span><b>Two-Step Sign-In</b><small>An authenticator app code (TOTP) on every sign-in. Admins can't turn it off; Read Only users may skip it.</small></span><span class="locked"><svg class="ico"><use href="#i-lock"/></svg>Required For Admins</span></div>
           <div><span><b>Trust A Device For</b><small>Skip the code on a device already signed in with it. Changes below still ask again.</small></span><button class="select" data-sec-set="trust_days"></button></div>
           <div><span><b>Lock After Wrong Attempts</b><small>Password or code, counted per user and per address.</small></span><button class="select" data-sec-set="lock"></button></div>
-          <div><span><b>Code Required For</b><small>Changes that ask for a fresh authenticator code, if the last one is more than 5 minutes old.</small></span><button class="select" id="codeReq"></button></div>
+          <div class="coderow"><span><b><svg class="ico"><use href="#i-lock"/></svg>Code (OTP) Required For</b><small>Changes that ask for a fresh code (OTP) from your authenticator app, if the last one is more than 5 minutes old.</small></span><span class="codectl"><button class="btn" id="codeReq"><svg class="ico"><use href="#i-cog"/></svg>Choose Tasks</button></span></div>
         </div>
       </div>
 

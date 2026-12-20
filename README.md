@@ -32,7 +32,7 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   containers, copy and paste, a pop-out window and an extra key row on phones.
 - **Admin and read-only users, two-step sign-in.** Authenticator-app codes (TOTP) with recovery codes are required
   for admins; Read Only users may skip them. Every change asks for a fresh code first (one from the last 5 minutes);
-  under App Settings → Users → **Code Required For** an admin can turn the code off per task group, such as
+  under App Settings → Users → **Code (OTP) Required For** an admin can turn the code off per task, such as
   Containers, Services or Time Zone & Clock. All are on by default, and saving that choice always asks for a code.
 - **Deploy with Compose.** Paste or upload a compose file, name the deployment and press Check: Docker's own validator
   runs on the server, plus checks for ports in use, container names, networks (driver, bridge name, overlapping
