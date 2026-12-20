@@ -414,7 +414,7 @@ def redeploy_compose(ct, c, old_img, ref, it, base):
 def run_one(it, self_id, detached, base):
     name = ct = it["name"]
     T0[ct] = time.time()
-    res = {"ev": "result", "ct": ct, "res": "failed", "from": "", "to": "", "ref": ""}
+    res = {"ev": "result", "ct": ct, "res": "failed", "from": "", "to": "", "ref": "", "stage": "check"}
     old_id = None     # set once a running container is about to be replaced
     try:
         c = dk("GET", f"/containers/{u(name)}/json")
@@ -438,7 +438,7 @@ def run_one(it, self_id, detached, base):
             step(ct, f"{ref} isn't a public image: it's private or built on this server, so Pi Pilot leaves it alone", "muted")
             return dict(res, res="skipped")
         if err:
-            step(ct, f"Couldn't check {ref}: {err}. Tries again at the next check.", "bad")
+            step(ct, f"Couldn't check {ref}: {err}", "bad")
             return res
         if dg in digests(old_img):
             step(ct, f"{ref} is up to date", "ok")
@@ -484,6 +484,7 @@ def run_one(it, self_id, detached, base):
         if labels.get("com.docker.compose.service") and not use_compose:
             step(ct, "Its Compose files aren't readable here, so it's recreated with the same settings instead", "muted")
         old_id = c["Id"]
+        res["stage"] = "update"     # from here a failure means the update itself didn't work
         ok = redeploy_compose(ct, c, old_img, ref, it, base) if use_compose else redeploy_clone(ct, c, old_img, ref, it)
         if ok is not True:
             ensure_running(ct, name, old_id)

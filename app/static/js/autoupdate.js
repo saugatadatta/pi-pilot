@@ -18,7 +18,10 @@ const AU_RES = {
   updated: ["ok", "Updated", "check"], downloaded: ["info", "Downloaded", "download"], rolledback: ["warn", "Reverted", "restart"],
   failed: ["bad", "Failed", "alert"], current: ["muted", "Up To Date", "check"], waiting: ["info", "Waiting", "download"],
 };
-const auRes = r => AU_RES[r] || AU_RES.current;
+const auRes = (r, x) => x && x.retry ? ["warn", "Will Retry", "clock"] : AU_RES[r] || AU_RES.current;
+// a retry's time on the schedule clock, e.g. "02:05 IST"
+const auAt = r => typeof clockFmt === "function" && CLOCK.ok ? `${clockFmt(r.at * 1000, schedClock().tz, schedClock().z, false)} ${schedZone()}` : fmt.when(r.at);
+const auRetryTxt = (n, r) => `${r.stage === "update" ? "tries the update once more" : `retry ${r.n} of ${r.of || 3}`} at ${auAt(r)}`;
 const auTook = s => (s = Math.round(s || 0)) >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
 const auRO = () => document.body.classList.contains("ro");
 
@@ -70,11 +73,11 @@ function auCount() {
 }
 function auLower(c) {
   const s = auSet(c.name), h = AU.hist.filter(x => x.ct === c.name || x.ct === "*").slice(0, 8);
-  return `<div class="au-lower"><div class="au-lsum">${auChip(s)}<span><b>${esc(auSummary(s))}</b><small>${auFollows(c.name) ? "Follows the All Containers setting" : "Its own setting"} · next check ${esc(auNext(s))}</small></span><button class="btn sm" data-au-open="${esc(c.name)}">${ico("sliders")}Change…</button></div>
+  return `<div class="au-lower"><div class="au-lsum">${auChip(s)}<span><b>${esc(auSummary(s))}</b><small>${auFollows(c.name) ? "Follows the All Containers setting" : "Its own setting"} · ${(AU.retry || {})[c.name] ? `<b class="warn">${esc(auRetryTxt(c.name, AU.retry[c.name]))}</b>` : `next check ${esc(auNext(s))}`}</small></span><button class="btn sm" data-au-open="${esc(c.name)}">${ico("sliders")}Change…</button></div>
     ${h.length ? `<div class="au-mini">${h.map(auMiniRow).join("")}</div>` : `<p class="muted au-none">Nothing yet. Each check, download and redeploy shows up here.</p>`}</div>`;
 }
 function auMiniRow(x) {
-  const [tone, label, icon] = auRes(x.res);
+  const [tone, label, icon] = auRes(x.res, x);
   return `<div class="au-mrow"><span class="au-res ${tone}">${ico(icon)}${label}</span><span class="mono">${x.from ? `${esc(x.from)} → ${esc(x.to)}` : x.ct === "*" ? "All containers" : ""}</span><span class="muted">${fmt.when(x.t)}</span></div>`;
 }
 
@@ -94,11 +97,17 @@ function auApply(st) {
   AU.cts = JSON.parse(JSON.stringify(st.cts || {}));
   AU.saved = JSON.parse(JSON.stringify(st));
 }
+function auRetries() {
+  const r = Object.entries(AU.retry || {});
+  if (!r.length) return "";
+  if (r.length === 1) return ` · <b class="warn">${esc(r[0][0])} ${esc(auRetryTxt(...r[0]))}</b>`;
+  return ` · <b class="warn" data-tip="${esc(r.map(([n, x]) => `${n}: ${auRetryTxt(n, x)}`).join(" · "))}">${r.length} retries waiting</b>`;
+}
 async function auLoad() {
   let d;
   try { d = await api("/api/autoupdate"); } catch { return; }
   if (!AU.dirty) auApply(d.settings);
-  AU.hist = d.hist || []; AU.last = d.last?.t || 0; AU.smtp = d.smtp; AU.self = d.self; AU.loaded = true;
+  AU.hist = d.hist || []; AU.last = d.last?.t || 0; AU.smtp = d.smtp; AU.self = d.self; AU.retry = d.retry || {}; AU.loaded = true;
   if (d.running && !AU.es) auFollow(d.running);
   auCount(); if (typeof renderCtLower === "function" && CT.tab === "updates") renderCtLower();
   if ($("#auScrim").classList.contains("on")) auRender();
@@ -138,7 +147,7 @@ function auRender() {
   $("#auSave").hidden = $("#auCancel").hidden = AU.tab !== "settings";
   const waiting = (CT.list || []).filter(c => ["update", "recreate"].includes(auState(c))).length;
   $("#auStatus").innerHTML = AU.running ? `<span class="au-spin"></span><span><b>Checking…</b> ${esc(AU.live)}</span>`
-    : `${ico("clock")}<span>${AU.last ? `Last check ${fmt.when(AU.last)}` : "Not checked yet"}${waiting ? ` · <b>${waiting} update${waiting > 1 ? "s" : ""} waiting</b>` : AU.last ? " · all current" : ""}</span>`;
+    : `${ico("clock")}<span>${AU.last ? `Last check ${fmt.when(AU.last)}` : "Not checked yet"}${waiting ? ` · <b>${waiting} update${waiting > 1 ? "s" : ""} waiting</b>` : AU.last ? " · all current" : ""}${auRetries()}</span>`;
   $("#auCheck").disabled = !!AU.running;
   if (AU.tab === "settings") { auList(); auDetail(); } else auHistory();
   if (AU.shownSel !== AU.sel + AU.tab) { AU.shownSel = AU.sel + AU.tab; $(".au-detail").scrollTop = 0; $("#auHist").scrollTop = 0; }
@@ -228,11 +237,11 @@ function auHistory() {
   $("#auHistTabs").innerHTML = [["all", "All"], ["updated", "Updated"], ["downloaded", "Downloaded"], ["problems", "Problems"]]
     .map(([k, l]) => `<button type="button" data-au-f="${k}" class="${f === k ? "on" : ""}">${l} <span class="c">${n(k)}</span></button>`).join("");
   $("#auHist").innerHTML = list.length ? list.map((x, i) => {
-    const [tone, label, icon] = auRes(x.res), key = x.t + x.ct, open = AU.open === key;
+    const [tone, label, icon] = auRes(x.res, x), key = x.t + x.ct, open = AU.open === key;
     return `<div class="au-h ${open ? "open" : ""}"><button type="button" class="au-hrow" data-au-h="${esc(key)}">
         <span class="au-res ${tone}">${ico(icon)}${label}</span>
         <span class="au-hn"><b>${x.ct === "*" ? "All Containers" : esc(x.ct)}</b><small>${x.from ? `<span class="mono">${esc(x.from)} → ${esc(x.to)}</span>` : "No change"}</small></span>
-        <span class="au-ht"><b>${fmt.when(x.t)}</b><small>${x.why === "manual" ? "Check Now" : "Scheduled"} · took ${auTook(x.took)}</small></span>${ico("chev")}</button>
+        <span class="au-ht"><b>${fmt.when(x.t)}</b><small>${x.why === "manual" ? "Check Now" : x.why === "retry" ? "Retry" : "Scheduled"} · took ${auTook(x.took)}</small></span>${ico("chev")}</button>
       ${open ? `<div class="au-steps">${x.steps.map(st => `<div class="${st.k}"><span class="t">+${st.s}s</span><span>${esc(st.m)}</span></div>`).join("")}</div>` : ""}</div>`;
   }).join("") : `<p class="muted au-none">Nothing here yet.</p>`;
 }

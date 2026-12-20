@@ -133,7 +133,7 @@ def _remember_downloads(results):
 def _entry(r, steps, why):
     took = r.get("t") or 0
     return {"t": time.time() - took, "ct": r["ct"], "res": r["res"], "from": r.get("from") or "", "to": r.get("to") or "",
-            "took": took, "why": why, "steps": steps}
+            "took": took, "why": why, "steps": steps, "stage": r.get("stage") or ""}
 
 
 def _note_history(entries, note):
@@ -198,6 +198,57 @@ async def send_stale_hold():
         await _mail(held, started or time.time())
 
 
+# ---------------- retries ----------------
+RETRY_CHECK = (15, 30, 60)    # minutes: a check that failed (registry error, download failed) tries again, waiting longer each time
+RETRY_UPDATE = 60             # minutes: an update that failed tries once more
+
+
+def _hm(t):
+    """'02:05 IST' on the schedule clock."""
+    return sclock.when(t).split(" on ")[0]
+
+
+def _plan_retries(entries, quiet, why):
+    """After a scheduled run (or a retry): settle earlier retries and plan new ones.
+    Returns the entries whose email is held back because another try is coming."""
+    rt = store.get("au_retry") or {}
+    mute = []
+    for e in entries + quiet:
+        name = e["ct"]
+        if name == "*" or e.get("self"):
+            continue
+        prev = rt.pop(name, None)          # any new result settles an earlier retry
+        if e["res"] not in ("failed", "rolledback"):
+            if prev and why == "retry":
+                e["steps"].append({"s": e["took"], "m": f"Worked on retry {prev['n']}", "k": "ok"})
+            continue
+        if why not in ("schedule", "retry"):
+            continue                       # a manual check: you're watching it, so no automatic retries
+        stage = "update" if e["res"] == "rolledback" or e.get("stage") == "update" else "check"
+        n = prev["n"] if prev and prev.get("stage") == stage else 0
+        if stage == "check":
+            if n < len(RETRY_CHECK):
+                at = time.time() + RETRY_CHECK[n] * 60
+                rt[name] = {"n": n + 1, "of": len(RETRY_CHECK), "at": at, "stage": stage}
+                e["retry"] = True
+                e["steps"].append({"s": e["took"], "m": f"Tries again at {_hm(at)} (retry {n + 1} of {len(RETRY_CHECK)}). "
+                                   "No email unless every retry fails.", "k": "muted"})
+                mute.append(e)
+            else:
+                e["steps"].append({"s": e["took"], "m": f"Still couldn't check after {len(RETRY_CHECK)} retries. "
+                                   "The next scheduled check tries again.", "k": "bad"})
+        else:
+            if n < 1:
+                at = time.time() + RETRY_UPDATE * 60
+                rt[name] = {"n": 1, "of": 1, "at": at, "stage": stage}
+                e["retry"] = True
+                e["steps"].append({"s": e["took"], "m": f"Tries the update once more at {_hm(at)}", "k": "muted"})
+            else:
+                e["steps"].append({"s": e["took"], "m": "Failed again on the retry. It waits for the next scheduled check.", "k": "bad"})
+    store.put("au_retry", rt)
+    return mute
+
+
 async def _finish(entries, quiet, why, started, cfg, job=None, checked=0, hold=False, held=False):
     """Save history, raise notifications and send the email for one finished run.
     hold: Pi Pilot replaces itself next, so keep this run's email back and send it with that result.
@@ -213,10 +264,11 @@ async def _finish(entries, quiet, why, started, cfg, job=None, checked=0, hold=F
                          {"s": 0, "m": f"Checked {checked} image{'s' if checked != 1 else ''} against their registries", "k": ""},
                          {"s": round(time.time() - started), "k": "ok", "m": "All up to date" + (f" · {waiting} downloaded and waiting for you" if waiting else "")}]})
     store.put("au_last", {"t": started, "n": checked})
+    mute = _plan_retries(entries, quiet, why)
     # email: per container, which outcomes it wants to hear about
     pick = []
     for e in real:
-        if e["ct"] == "*":
+        if e["ct"] == "*" or any(e is m for m in mute):
             continue
         m = effective(cfg, e["ct"])["mail"]
         if (e["res"] == "updated" and m["done"]) or (e["res"] in ("failed", "rolledback") and m["fail"]) or (e["res"] == "downloaded" and m["wait"]):
@@ -235,7 +287,8 @@ async def _finish(entries, quiet, why, started, cfg, job=None, checked=0, hold=F
             pick, started = old + pick, min(started, first or started)
         await _mail(pick, started, job)
     add_history(real)
-    names = lambda res: ", ".join(e["ct"] for e in real if e["res"] in res and not e.get("self"))  # noqa: E731   (Pi Pilot's own hand-off isn't "waiting for you")
+    names = lambda res: ", ".join(e["ct"] for e in real if e["res"] in res and not e.get("self")  # noqa: E731   (Pi Pilot's own hand-off isn't "waiting for you")
+                                  and not any(e is m for m in mute))                              # (a check that tries again later isn't news yet)
     if names(("updated",)):
         notify("ok", "Containers Updated", f"{names(('updated',))} now run{'s' if ',' not in names(('updated',)) else ''} the newest image.", "containers")
     if names(("rolledback",)):
@@ -362,6 +415,7 @@ async def check_pending():
     if entry["res"] in ("skipped", "current", "waiting"):
         entry["res"] = "failed"      # it was started to replace Pi Pilot; anything short of that is worth a look
         entry["steps"].append({"s": entry["took"], "m": "Pi Pilot wasn't replaced", "k": "bad"})
+    entry["self"] = True       # Pi Pilot replacing itself isn't retried on its own
     store.put("au_pending", {})
     await host.run(f"rm -f {q(p['base'] + '.py')} {q(p['base'] + '.log')}", timeout=20)
     await _finish([entry], [], entry["why"], entry["t"], load(), checked=1, held=True)
@@ -383,19 +437,25 @@ async def tick():
             store.drop("au_wait")
             start_run([_item(n, effective(cfg, n)) for n in w.get("names", []) if NAME_RX.match(n)], "schedule", cfg)
             return
+    if not await _scheduled(cfg):
+        await _retries(cfg)
+
+
+async def _scheduled(cfg):
+    """Start this minute's scheduled run, if one is due. True when it started."""
     now = await sclock.now()            # the server's own clock (or Pi Pilot's, if chosen in App Settings → Time)
     if now is None:
-        return
+        return False
     stamp = now.strftime("%Y%m%d%H%M")
     if store.get("au_tick") == stamp:
-        return
+        return False
     scheds = [cfg["def"]] + [c for c in cfg["cts"].values() if not c.get("follow")]
     if not any(due(s, now) for s in scheds):
-        return
+        return False
     store.put("au_tick", stamp)
     r = await host.run("docker ps -a --format '{{.Names}}'", timeout=20)
     if not r.ok:
-        return
+        return False
     items = []
     for name in r.out.split():
         s = effective(cfg, name)
@@ -403,6 +463,31 @@ async def tick():
             items.append(_item(name, s))
     if items:
         start_run(items, "schedule", cfg)
+        return True
+    return False
+
+
+async def _retries(cfg):
+    """Run the containers whose retry time has come, together, when nothing else is running."""
+    rt = store.get("au_retry") or {}
+    now = time.time()
+    due_now = [n for n, r in rt.items() if r.get("at", 0) <= now]
+    if not due_now or jobs.running("autoupdate") or compose_busy():
+        return
+    r = await host.run("docker ps -a --format '{{.Names}}'", timeout=20)
+    if not r.ok:
+        return
+    have = set(r.out.split())
+    names = []
+    for n in due_now:
+        if n not in have or not NAME_RX.match(n) or effective(cfg, n)["mode"] == "off":
+            rt.pop(n, None)               # gone, or Auto-Update was turned off for it
+        else:
+            rt[n]["at"] = now + 600       # held for 10 minutes: if this run never reports back, it tries again then
+            names.append(n)
+    store.put("au_retry", rt)
+    if names:
+        start_run([_item(n, effective(cfg, n)) for n in names], "retry", cfg)
 
 
 async def scheduler():
@@ -426,7 +511,8 @@ def register(app):
         running = jobs.running("autoupdate")
         return json_response({"settings": load(), "hist": history(), "last": store.get("au_last") or {},
                               "smtp": mailer.configured(), "self": SELF_ID, "running": running[0].id if running else None,
-                              "pending": bool((store.get("au_pending") or {}).get("base"))})
+                              "pending": bool((store.get("au_pending") or {}).get("base")),
+                              "retry": store.get("au_retry") or {}})
 
     @app.route("POST", "/api/autoupdate")
     async def save_au(req):
