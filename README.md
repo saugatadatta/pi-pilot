@@ -31,7 +31,9 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
 - **Built-in terminal.** Real terminal tabs (xterm.js) to the server or into a container, with a shell picker for
   containers, copy and paste, a pop-out window and an extra key row on phones.
 - **Admin and read-only users, two-step sign-in.** Authenticator-app codes (TOTP) with recovery codes are required
-  for admins; Read Only users may skip them. Risky changes ask for a fresh code first.
+  for admins; Read Only users may skip them. Every change asks for a fresh code first (one from the last 5 minutes);
+  under App Settings → Users → **Code Required For** an admin can turn the code off per task group, such as
+  Containers, Services or Time Zone & Clock. All are on by default, and saving that choice always asks for a code.
 - **Deploy with Compose.** Paste or upload a compose file, name the deployment and press Check: Docker's own validator
   runs on the server, plus checks for ports in use, container names, networks (driver, bridge name, overlapping
   subnets, clashes with the server's own network), fixed IP addresses (inside the subnet, not the gateway, not taken),
@@ -45,7 +47,8 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   daily or weekly, then either **download only** (only the newest image is kept, earlier downloads nothing uses are
   deleted) or **download and redeploy** (Compose containers with `docker compose up -d`, others recreated with exactly
   the same ports, volumes, networks and settings). If the new container doesn't keep running or fails its health
-  check, the old one is put back. The old image is removed only after a successful update. Every run is kept in a
+  check, the old one is put back. A failed check is retried after 15, 30 and 60 minutes and a failed update once
+  after an hour, with an email only for the final result. The old image is removed only after a successful update. Every run is kept in a
   history for 90 days, and one report per run (even when Pi Pilot updates itself) can go out by email or Telegram.
   Public registries only.
 - **Email and Telegram alerts, never a flood.** Per alert and per server: automatic container updates, security

@@ -7,7 +7,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const ico = id => `<svg class="ico"><use href="#i-${id}"/></svg>`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-let ME = {}, SERVERS = [], SETTINGS = {}, SEC = {}, USERS = [], TABS = [], ACTIVE = "welcome";
+let ME = {}, SERVERS = [], SETTINGS = {}, SEC = {}, CG = [], USERS = [], TABS = [], ACTIVE = "welcome";
 const FRAMES = {};
 
 // ===================== API =====================
@@ -441,7 +441,6 @@ const CHOICES = {
   health_min: [[1, "Every Minute"], [3, "Every 3 Minutes"], [5, "Every 5 Minutes"], [15, "Every 15 Minutes"]],
   trust_days: [[0, "Never"], [7, "7 Days"], [30, "30 Days"]],
   lock: [["5/15", "5 Tries, Then 15 Minutes"], ["3/30", "3 Tries, Then 30 Minutes"], ["10/5", "10 Tries, Then 5 Minutes"]],
-  stepup: [["risky", "Users, Keys, Firewall, Overclock, Servers"], ["all", "Every Change"]],
 };
 const label = (k, v) => (CHOICES[k].find(([x]) => String(x) === String(v)) || [v, String(v)])[1];
 function renderMonitoring() {
@@ -511,10 +510,38 @@ $("#signOut").addEventListener("click", async () => { await api("/api/auth/logou
 
 // ---- users ----
 async function loadUsers() {
-  try { const d = await api("/api/app/users"); USERS = d.users; SEC = d.settings; } catch (e) { toast(e.message, "bad"); return; }
+  try { const d = await api("/api/app/users"); USERS = d.users; SEC = d.settings; CG = d.code_groups || []; } catch (e) { toast(e.message, "bad"); return; }
   renderUsers(); renderSecurity();
 }
-function renderSecurity() { $$("[data-sec-set]").forEach(b => { b.innerHTML = esc(label(b.dataset.secSet, SEC[b.dataset.secSet])) + ico("chev"); }); }
+function renderSecurity() {
+  $$("[data-sec-set]").forEach(b => { b.innerHTML = esc(label(b.dataset.secSet, SEC[b.dataset.secSet])) + ico("chev"); });
+  const c = SEC.code || {}, all = Object.keys(c).length, on = Object.values(c).filter(Boolean).length;
+  $("#codeReq").innerHTML = esc(!all ? "…" : on === all ? "All Tasks" : on ? `${on} Of ${all} Tasks` : "Only Security Settings") + ico("chev");
+}
+// Which task groups ask for a fresh code: a popup, grouped, all on by default. Saving it always asks for a code.
+const cgWarn = b => { const off = $$("[data-cg]", b).filter(x => x.getAttribute("aria-checked") !== "true").length;
+  const w = $(".cgwarn", b); w.hidden = !off; w.querySelector("b").textContent = off === 1 ? "1 group won't ask" : `${off} groups won't ask`; };
+$("#codeReq").addEventListener("click", () => {
+  const c = SEC.code || {};
+  gdlg({ title: "Code Required For", ok: "Save", wide: true,
+    html: `<p>These changes ask for a fresh code from your authenticator app, if the last one is more than 5 minutes old. Signing in and looking never ask.</p>
+      <div class="cglist">${CG.map(([t, g]) => `<div class="cghead"><span>${esc(t)}</span><button type="button" class="linkbtn" data-cg-all>All On</button></div>${
+        g.map(([k, n, d]) => `<div class="cgrow"><span><b>${esc(n)}</b><small>${esc(d)}</small></span><button type="button" class="switch" role="switch" aria-checked="${c[k] !== false}" data-cg="${esc(k)}" aria-label="${esc(n)}"></button></div>`).join("")}`).join("")}</div>
+      <p class="cgwarn" hidden><svg class="ico"><use href="#i-alert"/></svg><span><b></b> for a code: anyone at a signed-in admin's open browser can make those changes.</span></p>
+      <p class="cgnote"><svg class="ico"><use href="#i-lock"/></svg><span>Saving asks for a code. Security settings, and any change not listed here, always ask.</span></p>`,
+    run: async b => {
+      const code = Object.fromEntries($$("[data-cg]", b).map(x => [x.dataset.cg, x.getAttribute("aria-checked") === "true"]));
+      SEC = await api("/api/app/security", { code }); renderSecurity(); toast("Saved", "ok");
+    } });
+  cgWarn($("#gBody"));
+});
+$("#gBody").addEventListener("click", e => {
+  const sw = e.target.closest("[data-cg]"), all = e.target.closest("[data-cg-all]");
+  if (sw) sw.setAttribute("aria-checked", sw.getAttribute("aria-checked") !== "true");
+  else if (all) { let n = all.parentElement.nextElementSibling; while (n && n.classList.contains("cgrow")) { n.querySelector("[data-cg]").setAttribute("aria-checked", "true"); n = n.nextElementSibling; } }
+  else return;
+  cgWarn($("#gBody"));
+});
 const AV_COL = ["#e11d63", "#0ea5e9", "#8b5cf6", "#10b981", "#f97316", "#6366f1", "#14b8a6", "#ec4899"];
 const avColor = n => AV_COL[[...n].reduce((a, c) => a + c.charCodeAt(0), 0) % AV_COL.length];
 function renderUsers() {

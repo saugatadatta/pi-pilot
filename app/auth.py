@@ -56,10 +56,68 @@ WORDS = ("acorn amber anchor apple arrow aspen atlas autumn badge bamboo banjo b
          "poppy prism pumpkin quartz quill radish raven reef ripple river robin ruby saffron sage salmon sand sapphire "
          "sequoia shadow shell sierra silver slate sparrow spruce star stone summit sunset swan tango tiger timber topaz "
          "tulip tundra velvet violet walnut willow winter yarrow zephyr").split()
-RISKY = ("/api/app/users", "/api/app/key", "/api/users/keys", "/api/overclock/apply", "/api/overclock/stock",
-         "/api/overclock/settings", "/api/firewall/enable", "/api/firewall/disable", "/api/firewall/port",
-         "/api/app/smtp", "/api/app/notify", "/api/autoupdate", "/api/compose/deploy", "/api/compose/mkdir", "/api/compose/stack/delete",
-         "/api/compose/stack/action", "/api/images/prune")
+# Each admin change belongs to one task group; each group can ask for a fresh code (all on by default).
+CODE_GROUPS = [
+    ("Containers & Docker", [
+        ("containers", "Containers", "Start, stop, restart, recreate, update and remove"),
+        ("compose", "Compose & Deployments", "Deploy, redeploy, stop, restart or delete a deployment"),
+        ("images", "Images", "Download and remove unused images"),
+        ("autoupdate", "Auto-Update", "Its settings and Check Now")]),
+    ("Server", [
+        ("services", "Services", "Start, stop, enable and startup items"),
+        ("tasks", "Scheduled Tasks", "Add, edit, run, pause and delete"),
+        ("updates", "System Updates & Packages", "Check, install, automatic updates, firmware, packages"),
+        ("power", "Power & System Settings", "Restart, shut down, host name, logs, power saving"),
+        ("time", "Time Zone & Clock", "The server's time zone and which clock schedules follow"),
+        ("backups", "Backups & Storage", "Back up, restore, delete backups, clean up storage"),
+        ("terminal", "Terminal & Processes", "Open a terminal, end or slow down processes, end sign-in sessions"),
+        ("firewall", "Firewall", "Turn it on or off, open or close ports"),
+        ("hardware", "Overclock & Hardware", "Overclock, cooling and bootloader settings"),
+        ("sshkeys", "SSH Keys", "Add or remove sign-in keys on the server")]),
+    ("Pi Pilot", [
+        ("servers", "Servers", "Add, edit, reconnect and remove servers"),
+        ("users", "Users", "Add or remove users, roles, server access, resets"),
+        ("alerts", "Email & Alerts", "Email, Telegram, alert settings, tests and Send Now"),
+        ("appset", "App Settings", "Monitoring and tab settings")]),
+]
+CODE_KEYS = tuple(k for _, g in CODE_GROUPS for k, _, _ in g)
+# first match wins; a change not listed here always asks
+CODE_ROUTES = (
+    ("/api/containers/", "containers"), ("/api/compose/", "compose"), ("/api/images/", "images"),
+    ("/api/autoupdate", "autoupdate"),
+    ("/api/services/", "services"), ("/api/startup/", "services"), ("/api/tasks/", "tasks"),
+    ("/api/updates/", "updates"), ("/api/packages/", "updates"), ("/api/system/power", "power"),
+    ("/api/backup/", "backups"), ("/api/storage/clean", "backups"),
+    ("/api/procs/", "terminal"), ("/api/users/sessions/", "terminal"), ("/api/firewall/", "firewall"),
+    ("/api/overclock/", "hardware"), ("/api/hardware/", "hardware"), ("/api/users/keys", "sshkeys"),
+    ("/api/app/servers", "servers"), ("/api/app/users", "users"),
+    ("/api/app/smtp", "alerts"), ("/api/app/notify", "alerts"), ("/api/alerts/", "alerts"),
+)
+# never ask: signing in, reading the bell, typing into an open terminal, checks and measurements that change
+# nothing, and the safety steps (cancel an overclock trial, keep a firewall change, stop a running job)
+CODE_NEVER = ("/api/auth/", "/api/notes/", "/api/term/", "/api/compose/check", "/api/app/servers/test",
+              "/api/app/notify/tg/chats", "/api/overclock/cancel", "/api/firewall/confirm", "/api/jobs/",
+              "/api/storage/scan", "/api/storage/speedtest", "/api/network/")
+SECURITY_FRESH = 30          # changing the security settings themselves needs a code from just now
+
+
+async def code_group(req):
+    """Which group an admin change belongs to: None never asks, "*" always asks."""
+    p = req.path
+    if p.startswith(CODE_NEVER):
+        return None
+    if p == "/api/term":
+        return "terminal"
+    if p == "/api/system/settings":
+        return "time" if (await req.json()).get("key") == "tz" else "power"
+    if p == "/api/app/settings":
+        return "time" if "sched_clock" in (await req.json()) else "appset"
+    if p == "/api/app/security":
+        return "*"
+    for pre, g in CODE_ROUTES:
+        if p.startswith(pre):
+            return g
+    return "*"
 RO_ALLOWED_POST = ("/api/auth/", "/api/notes/read")
 RO_BLOCKED_GET = ("/api/term", "/api/backup", "/api/app/", "/api/users", "/api/logs/export", "/api/compose")   # GET /api/app/servers is let through below
 RO_OPEN_GET = ("/api/app/servers",)
@@ -213,7 +271,9 @@ class Auth:
     def settings():
         from jobs import appstore
         s = appstore.get("app_settings") or {}
-        return {"trust_days": int(s.get("trust_days", 0)), "lock": str(s.get("lock", "5/15")), "stepup": str(s.get("stepup", "risky"))}
+        off = set(s.get("code_off") or ())
+        return {"trust_days": int(s.get("trust_days", 0)), "lock": str(s.get("lock", "5/15")),
+                "code": {k: k not in off for k in CODE_KEYS}}
 
     # ---------- lockout ----------
     def _lock_rule(self):
@@ -383,10 +443,9 @@ class Auth:
                     raise HTTPError(403, "Read-only users can't open this")
                 req.redact = ()   # every reply to a Read Only user has addresses blanked
             elif req.method not in ("GET", "HEAD"):
-                mode = self.settings()["stepup"]
-                risky = (p.startswith(RISKY) or (p.startswith("/api/app/servers") and not p.endswith("/test")) or mode == "all"
-                         or (p.startswith("/api/containers/") and p.endswith("/remove")))
-                if risky and not p.startswith("/api/auth/") and time.time() - s.get("code_t", 0) > STEPUP_SEC:
+                g = await code_group(req)
+                fresh = SECURITY_FRESH if p == "/api/app/security" else STEPUP_SEC
+                if g and (g == "*" or self.settings()["code"].get(g, True)) and time.time() - s.get("code_t", 0) > fresh:
                     return json_response({"error": "Enter a code from your authenticator app to do this", "need_code": True}, 401)
             return None
         if req.path.startswith("/api/"):
@@ -645,7 +704,8 @@ def register(app):
     @app.route("GET", "/api/app/users")
     async def users(req):
         return json_response({"users": [_user_view(n, u, req.user) for n, u in sorted(auth.users.items())],
-                              "settings": auth.settings()})
+                              "settings": auth.settings(),
+                              "code_groups": [[t, [list(x) for x in g]] for t, g in CODE_GROUPS]})
 
     @app.route("POST", "/api/app/users")
     async def add_user(req):
@@ -755,9 +815,13 @@ def register(app):
             if b["lock"] not in ("5/15", "3/30", "10/5"):
                 raise HTTPError(400, "Unknown lock rule")
             s["lock"] = b["lock"]
-        if "stepup" in b:
-            if b["stepup"] not in ("risky", "all"):
-                raise HTTPError(400, "Unknown choice")
-            s["stepup"] = b["stepup"]
+        if "code" in b:
+            c = b["code"]
+            if not isinstance(c, dict) or any(k not in CODE_KEYS or not isinstance(v, bool) for k, v in c.items()):
+                raise HTTPError(400, "Unknown task group")
+            off = set(s.get("code_off") or ()) - {k for k, v in c.items() if v}
+            off |= {k for k, v in c.items() if not v}
+            s["code_off"] = sorted(off)
+        s.pop("stepup", None)
         appstore.put("app_settings", s)
         return json_response(auth.settings())

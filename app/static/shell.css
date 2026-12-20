@@ -598,3 +598,20 @@ body.ro #s-servers, body.ro #s-key, body.ro #s-watch, body.ro #s-users, body.ro 
 .mailnote.warn svg { color: var(--warn); }
 .mailnote code { font: 12px var(--mono); color: var(--text); }
 @media (max-width: 560px) { .timerows .trow { flex-wrap: wrap; } .timerows .trow > .tabs { width: 100%; } .timerows .trow > .tabs button { flex: 1; } }
+
+/* App Settings → Security → Code Required For */
+.cglist { border: 1px solid var(--border); max-height: min(52vh, 460px); overflow-y: auto; margin-top: 12px; }
+.cghead { display: flex; justify-content: space-between; align-items: center; padding: 9px 12px 7px; background: var(--sunken);
+  border-bottom: 1px solid var(--rowline); position: sticky; top: 0; z-index: 1; }
+.cghead span { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.cghead .linkbtn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
+.cgrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--rowline); }
+.cgrow:last-child { border-bottom: 0; }
+.cgrow b { display: block; font-weight: 600; font-size: 13.5px; }
+.cgrow small { display: block; color: var(--muted); font-size: 12px; line-height: 1.35; }
+#gDialog p.cgwarn, #gDialog p.cgnote { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0 0; font-size: 12.5px; line-height: 1.4; }
+#gDialog p.cgwarn[hidden] { display: none; }
+#gDialog p.cgwarn { color: var(--warn); }
+#gDialog p.cgwarn b { color: inherit; }
+#gDialog p.cgnote { color: var(--muted); }
+.cgwarn .ico, .cgnote .ico { width: 15px; height: 15px; flex: none; margin-top: 1px; }
