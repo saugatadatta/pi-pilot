@@ -14,7 +14,7 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
 
 **Contents** — [Highlights](#highlights) · [Requirements](#requirements) · [Install](#install) ·
 [First run](#first-run) · [Adding servers](#adding-servers) · [Screens](#screens) · [Security](#security) ·
-[Data](#data) · [Versions](#versions) · [Project layout](#project-layout) · [Licence](#licence)
+[Data](#data) · [Versions](#versions) · [Project layout](#project-layout) · [Credits](#credits) · [Licence](#licence)
 
 ---
 
@@ -215,6 +215,21 @@ docker/              Dockerfile and docker-compose.yml
 run.ps1              one-click run on Windows
 requirements.txt     asyncssh, bcrypt, segno
 ```
+
+## Credits
+
+**+Deploy → From Template** reads app lists that the self-hosting community makes and keeps up to date.
+Pi Pilot downloads them when the gallery opens and doesn't ship copies. All credit for the apps and templates goes to:
+
+- [pi-hosted](https://github.com/novaspirit/pi-hosted) by novaspirit: apps for the Raspberry Pi
+- [LinuxServer.io templates](https://github.com/technorabilia/portainer-templates) by Technorabilia, made from
+  [LinuxServer.io](https://www.linuxserver.io/)'s data
+- [Portainer templates](https://github.com/portainer/templates), Portainer's own list
+- [portainer-templates](https://github.com/Lissy93/portainer-templates) by Lissy93, gathered from many sources
+
+Pi Pilot is built with [asyncssh](https://github.com/ronf/asyncssh), [bcrypt](https://github.com/pyca/bcrypt),
+[segno](https://github.com/heuer/segno), [xterm.js](https://github.com/xtermjs/xterm.js) and
+[jsQR](https://github.com/cozmo/jsQR).
 
 ## Licence
 

@@ -362,7 +362,11 @@ function goSec(id) {
 $("#setnav").addEventListener("click", e => { const b = e.target.closest("[data-sec]"); if (b) goSec(b.dataset.sec); });
 async function loadSettings() {
   renderAccount();
-  api("/api/about").then(a => { $("#aboutVer").textContent = `Version ${a.version}`; $("#aboutRepo").href = a.repo; }).catch(() => {});
+  api("/api/about").then(a => {
+    $("#aboutVer").textContent = `Version ${a.version}`; $("#aboutRepo").href = a.repo;
+    $("#aboutTpl").innerHTML = (a.templates || []).map(([n, by, u]) => `<div><span><b><a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a></b><small>${esc(by)}</small></span><span class="muted">Thank you</span></div>`).join("");
+    $("#aboutTplHead").hidden = !(a.templates || []).length;
+  }).catch(() => {});
   if (ME.role !== "admin") { goSec("s-account"); return; }   // Read Only: their own account and the theme, nothing else
   renderServers();
   try { SETTINGS = await api("/api/app/settings"); renderMonitoring(); } catch (e) { toast(e.message, "bad"); }

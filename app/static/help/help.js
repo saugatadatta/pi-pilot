@@ -296,6 +296,13 @@ window.PP_HELP = [
         "Lists and logos are kept on the Pi Pilot server, so the gallery opens quickly the next time.",
         "Swarm stacks in a list are left out: Pi Pilot doesn't manage Swarm.",
         "The lists are made by their communities. Read what an app does, and its notes, before you deploy it."] },
+      { h: "Thanks To" },
+      { p: "These lists are made and kept up to date by their maintainers. Pi Pilot only reads them; all credit for the apps and templates goes to them:" },
+      { list: [
+        "[pi-hosted](https://github.com/novaspirit/pi-hosted) by novaspirit: apps for the Raspberry Pi.",
+        "[LinuxServer.io templates](https://github.com/technorabilia/portainer-templates) by Technorabilia, made from [LinuxServer.io](https://www.linuxserver.io/)'s data.",
+        "[Portainer templates](https://github.com/portainer/templates), Portainer's own list.",
+        "[portainer-templates](https://github.com/Lissy93/portainer-templates) by Lissy93: a large list gathered from many sources."] },
     ] },
   { id: "deployments", group: "Containers", icon: "tag", title: "Deployments",
     sum: "Everything one compose file started, handled together: start, stop, restart, look back and delete.",

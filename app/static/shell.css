@@ -685,4 +685,7 @@ textarea.cttext { width: 100%; height: min(420px, 55dvh); font-size: 12px; white
 .nsub > span:first-child { display: inline-flex; align-items: center; gap: 8px; }
 .nsub .ico { width: 16px; height: 16px; color: var(--accent); }
 .nsub b { font-weight: 600; font-size: 13.5px; }
+.nsub[hidden] { display: none; }
 .rows + .nsub { border-top: 1px solid var(--rowline); }
+#aboutTpl b a { color: var(--accent); text-decoration: none; }
+#aboutTpl b a:hover { text-decoration: underline; }

@@ -13,9 +13,10 @@
   const $ = s => document.querySelector(s);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const icon = n => `<svg class="ico"><use href="#i-${n}"/></svg>`;
-  // **bold**, `code`, *em*, [[id|text]]: escaped first, then marked up
+  // **bold**, `code`, *em*, [[id|text]], [text](https://…): escaped first, then marked up
   const md = s => esc(s)
     .replace(/\[\[([a-z0-9-]+)\|([^\]]+)\]\]/g, (_, id, t) => BY[id] ? `<a href="#" data-help-go="${id}">${t}</a>` : t)
+    .replace(/\[([^\]]+)\]\((https:\/\/[^)\s"]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
     .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*([^*]+)\*/g, "<em>$1</em>");
   const text = t => [t.title, t.sum, ...t.blocks.flatMap(b => [b.p, b.h, b.tip, b.warn, b.cap, b.code, b.dl?.[2], ...(b.steps || []), ...(b.list || []), ...(b.features || []).flat()])].filter(Boolean).join(" ").toLowerCase();
   const INDEX = Object.fromEntries(T.map(t => [t.id, text(t)]));
