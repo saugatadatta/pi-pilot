@@ -18,6 +18,8 @@ const AU_RES = {
   updated: ["ok", "Updated", "check"], downloaded: ["info", "Downloaded", "download"], rolledback: ["warn", "Reverted", "restart"],
   failed: ["bad", "Failed", "alert"], current: ["muted", "Up To Date", "check"], waiting: ["info", "Waiting", "download"],
 };
+// "1.0 → 1.1"; before the new image is downloaded its version isn't known yet
+const auVer = x => x.to ? `${esc(x.from)} → ${esc(x.to)}` : `${esc(x.from)} → <span class="muted">newer version, not downloaded yet</span>`;
 const auRes = (r, x) => x && x.retry ? ["warn", "Will Retry", "clock"] : AU_RES[r] || AU_RES.current;
 // a retry's time on the schedule clock, e.g. "02:05 IST"
 const auAt = r => typeof clockFmt === "function" && CLOCK.ok ? `${clockFmt(r.at * 1000, schedClock().tz, schedClock().z, false)} ${schedZone()}` : fmt.when(r.at);
@@ -78,7 +80,7 @@ function auLower(c) {
 }
 function auMiniRow(x) {
   const [tone, label, icon] = auRes(x.res, x);
-  return `<div class="au-mrow"><span class="au-res ${tone}">${ico(icon)}${label}</span><span class="mono">${x.from ? `${esc(x.from)} → ${esc(x.to)}` : x.ct === "*" ? "All containers" : ""}</span><span class="muted">${fmt.when(x.t)}</span></div>`;
+  return `<div class="au-mrow"><span class="au-res ${tone}">${ico(icon)}${label}</span><span class="mono">${x.from ? auVer(x) : x.ct === "*" ? "All containers" : ""}</span><span class="muted">${fmt.when(x.t)}</span></div>`;
 }
 
 // ---------- the popup ----------
@@ -240,7 +242,7 @@ function auHistory() {
     const [tone, label, icon] = auRes(x.res, x), key = x.t + x.ct, open = AU.open === key;
     return `<div class="au-h ${open ? "open" : ""}"><button type="button" class="au-hrow" data-au-h="${esc(key)}">
         <span class="au-res ${tone}">${ico(icon)}${label}</span>
-        <span class="au-hn"><b>${x.ct === "*" ? "All Containers" : esc(x.ct)}</b><small>${x.from ? `<span class="mono">${esc(x.from)} → ${esc(x.to)}</span>` : "No change"}</small></span>
+        <span class="au-hn"><b>${x.ct === "*" ? "All Containers" : esc(x.ct)}</b><small>${x.from ? `<span class="mono">${auVer(x)}</span>` : "No change"}</small></span>
         <span class="au-ht"><b>${fmt.when(x.t)}</b><small>${x.why === "manual" ? "Check Now" : x.why === "retry" ? "Retry" : "Scheduled"} · took ${auTook(x.took)}</small></span>${ico("chev")}</button>
       ${open ? `<div class="au-steps">${x.steps.map(st => `<div class="${st.k}"><span class="t">+${st.s}s</span><span>${esc(st.m)}</span></div>`).join("")}</div>` : ""}</div>`;
   }).join("") : `<p class="muted au-none">Nothing here yet.</p>`;
@@ -289,7 +291,7 @@ $("#auScrim").addEventListener("click", e => {
   }
   const f = e.target.closest("[data-au-f]"); if (f) { AU.filter = f.dataset.auF; return auHistory(); }
   const h = e.target.closest("[data-au-h]"); if (h) { AU.open = AU.open === h.dataset.auH ? null : h.dataset.auH; return auHistory(); }
-  if (e.target.closest("#auMailSetup")) { try { parent.openTab("settings"); parent.goSec("s-mail"); } catch { /* opened on its own */ } return auClose(); }
+  if (e.target.closest("#auMailSetup")) { try { parent.openTab("settings"); parent.goSec("s-notify"); } catch { /* opened on its own */ } return auClose(); }
   if (e.target.closest("#auWtStop")) { const wt = auWatchtower(); if (wt) { auClose(); ctAction("stop", wt.name); } return; }
 });
 $("#auMaster").onclick = () => { if (auRO()) return; AU.on = !AU.on; AU.dirty = true; auRender(); auCount(); };

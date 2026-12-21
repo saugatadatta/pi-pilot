@@ -43,6 +43,13 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   deployment's name; stacks made by Compose or Portainer open from the container's menu (Portainer ones view-only).
   Pi Pilot's own deployments can be renamed by redeploying under a new name: volumes are kept, and the old one comes
   back if the new one fails.
+- **Deploy from a template.** **Deploy → From Template** opens the self-hosting community's Portainer app lists, picked
+  for the server: ARM lists such as pi-hosted on a Raspberry Pi, x86 lists such as Portainer's and Lissy93's elsewhere,
+  LinuxServer.io on both. Lists are downloaded from their own repositories and refreshed daily; the gallery shows when
+  each last changed. Pick an app, fill in its settings, and it opens as an ordinary compose file in the Compose window
+  to check and deploy. Data goes in `/data/<name>/`: when a template points at Portainer's own folder, Pi Pilot says it
+  changed the location, and every path can still be edited before deploying. Add lists or paste your own templates in
+  App Settings → Containers.
 - **Automatic container updates.** Per container, or one setting for all: check the registry hourly, every 6 hours,
   daily or weekly, then either **download only** (only the newest image is kept, earlier downloads nothing uses are
   deleted) or **download and redeploy** (Compose containers with `docker compose up -d`, others recreated with exactly
@@ -53,7 +60,9 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   Public registries only.
 - **Email and Telegram alerts, never a flood.** Per alert and per server: automatic container updates, security
   updates the server installed by itself, a weekly update report, and problems from the health check (sent once
-  after 10 minutes, and again when fixed, at most one message every 30 minutes per server).
+  after 10 minutes, and again when fixed, at most one message every 30 minutes per server). Telegram messages use
+  its own formatting (**Send Sample** shows every style), and **View Log** lists every email and Telegram message
+  sent or tried, with the reason when one failed, for 90 days.
 - **fwknop port knocking.** For servers whose SSH port stays closed until a signed fwknop packet opens it. Read the
   keys from the fwknop client's QR code.
 - **Built-in help.** The **?** beside your initial (or F1) opens Help at the screen you are on: every screen explained,
@@ -142,7 +151,7 @@ sudo bash fwknop-server-setup.sh --clear-ip    # knock only: remove the trusted 
 | Group | Screens |
 |---|---|
 | Monitor | Processes (sortable, grouped, end/priority, details panel), Performance (CPU time split, caches and flaws; memory detail; disk IOPS and file system; network packets, link and Docker networks; temperature) |
-| Containers | Containers with start, stop, restart, pause, logs, live stats, image update badges, automatic updates, image pull with progress, shell, Compose stacks (view, edit, deploy) with coloured stack tags, whole-deployment start/stop/restart/delete and Deploy History (log and compose file of each run) |
+| Containers | Containers with start, stop, restart, pause, logs, live stats, image update badges, automatic updates, image pull with progress, shell, Compose stacks (view, edit, deploy, or start from a community template) with coloured stack tags, whole-deployment start/stop/restart/delete and Deploy History (log and compose file of each run) |
 | Network | Network And Routing (interfaces, routes, Docker networks map, speed test), Firewall |
 | Manage | Health Check, Updates And Software, Services, Startup, Scheduled Tasks (cron and timers, in plain words), Storage (drives, usage, drive speed test), Backup And Restore, Users And Logins, Logs |
 | System | Hardware, Overclock (Raspberry Pi only, with a trial boot that rolls back), System And Power |
@@ -194,6 +203,8 @@ app/                 the app: Python backend (asyncio + asyncssh) and the page (
   autoupd.py         automatic container updates: settings, schedule, history (au_remote.py runs on the server)
   mailer.py          email settings and the update report
   notifier.py        Telegram, and which alerts go where
+  msglog.py          the log of every email and Telegram message
+  templates.py       community template lists for Deploy → From Template
   alerts.py          security-update, weekly-report and problem alerts
   auth.py            users, sessions, two-step sign-in
   static/            shell (tabs), app screens, sign-in page, vendor libraries (xterm.js, jsQR)

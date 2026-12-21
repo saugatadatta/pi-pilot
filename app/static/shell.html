@@ -43,9 +43,9 @@
       <button data-sec="s-key" class="admin-only"><svg class="ico"><use href="#i-key"/></svg><span>Sign-In Key</span></button>
       <button data-sec="s-watch"><svg class="ico"><use href="#i-activity"/></svg><span>Monitoring</span></button>
       <button data-sec="s-time" class="admin-only"><svg class="ico"><use href="#i-clock"/></svg><span>Time</span></button>
-      <button data-sec="s-mail" class="admin-only"><svg class="ico"><use href="#i-mail"/></svg><span>Email</span></button>
-      <button data-sec="s-tg" class="admin-only"><svg class="ico"><use href="#i-send"/></svg><span>Telegram</span></button>
+      <button data-sec="s-notify" class="admin-only"><svg class="ico"><use href="#i-mail"/></svg><span>Notifications</span></button>
       <button data-sec="s-alerts" class="admin-only"><svg class="ico"><use href="#i-bell"/></svg><span>Alerts</span></button>
+      <button data-sec="s-ct" class="admin-only" id="ctNav" hidden><svg class="ico"><use href="#i-box"/></svg><span>Containers</span></button>
       <button data-sec="s-account"><svg class="ico"><use href="#i-user"/></svg><span>My Account</span></button>
       <button data-sec="s-users" class="admin-only"><svg class="ico"><use href="#i-users"/></svg><span>Users</span><span class="cnt" id="cntUsers"></span></button>
       <button data-sec="s-look"><svg class="ico"><use href="#i-sun"/></svg><span>Appearance</span></button>
@@ -84,8 +84,9 @@
         <div class="rows timerows" id="timeRows"></div>
       </div>
 
-      <div class="panel admin-only" id="s-mail">
-        <div class="ph"><h3>Email</h3><span class="ph-right"><span class="aside" id="mailAside">Not Set Up</span></span></div>
+      <div class="panel admin-only" id="s-notify">
+        <div class="ph"><h3>Notifications</h3><span class="ph-right"><span class="aside">Email And Telegram</span><button class="btn" data-msglog="all"><svg class="ico"><use href="#i-list"/></svg>View Log</button></span></div>
+        <div class="nsub" id="s-mail"><span><svg class="ico"><use href="#i-mail"/></svg><b>Email</b></span><span class="aside" id="mailAside">Not Set Up</span></div>
         <div class="rows mailrows">
           <div><span><b>SMTP Server</b><small>The mail server Pi Pilot sends through.</small></span><span class="mailin"><input class="search plainin" id="mHost" placeholder="smtp.example.com" autocomplete="off" spellcheck="false"><input class="search plainin mono mport" id="mPort" value="587" inputmode="numeric" aria-label="Port"></span></div>
           <div><span><b>Security</b><small>STARTTLS on 587 suits most providers; SSL/TLS uses 465.</small></span><div class="tabs" id="mSec"><button data-msec="starttls" class="on">STARTTLS</button><button data-msec="ssl">SSL/TLS</button><button data-msec="none">None</button></div></div>
@@ -95,21 +96,31 @@
           <div><span><b>Pi Pilot Address</b><small>Where the Open Pi Pilot button in emails leads, such as your own domain. Blank uses the address you're on when you save.</small></span><span class="mailin"><input class="search plainin" id="mUrl" placeholder="https://pilot.example.com" spellcheck="false" autocomplete="off" inputmode="url"></span></div>
           <div class="mailfoot"><span class="mailnote"><svg class="ico"><use href="#i-lock"/></svg>The password is kept encrypted on the Pi Pilot server and never shown again. Which updates send email is chosen per container under Containers → Auto-Update.</span><span class="btns"><button class="btn" id="mPreview">Preview Email…</button><button class="btn" id="mTest">Send Test Email</button><button class="btn primary" id="mSave">Save</button></span></div>
         </div>
-      </div>
 
-      <div class="panel admin-only" id="s-tg">
-        <div class="ph"><h3>Telegram</h3><span class="ph-right"><span class="aside" id="tgAside">Not Set Up</span></span></div>
+        <div class="nsub" id="s-tg"><span><svg class="ico"><use href="#i-send"/></svg><b>Telegram</b></span><span class="aside" id="tgAside">Not Set Up</span></div>
         <div class="rows mailrows">
           <div><span><b>Bot Token</b><small>In Telegram, message @BotFather, send /newbot, and paste the token it gives you.</small></span><span class="mailin"><input class="search plainin mono" id="tgToken" type="password" placeholder="123456789:AAH…" autocomplete="off" spellcheck="false"></span></div>
           <div><span><b>Chat</b><small>Send your new bot any message, then Find My Chat ID. A group's ID starts with -100.</small></span><span class="mailin"><input class="search plainin mono" id="tgChat" placeholder="123456789" spellcheck="false" autocomplete="off" aria-label="Chat ID"><button class="btn" id="tgFind">Find My Chat ID</button></span></div>
           <div class="tgchats" id="tgChats" hidden></div>
-          <div class="mailfoot"><span class="mailnote"><svg class="ico"><use href="#i-lock"/></svg>The bot token is kept encrypted on the Pi Pilot server and never shown again. Messages are short: a title, the server and the key lines, with an Open Pi Pilot link.</span><span class="btns"><button class="btn" id="tgRemove" hidden>Remove</button><button class="btn" id="tgTest">Send Test Message</button><button class="btn primary" id="tgSave">Save</button></span></div>
+          <div class="mailfoot"><span class="mailnote"><svg class="ico"><use href="#i-lock"/></svg>The bot token is kept encrypted on the Pi Pilot server and never shown again. Messages are short: a title, the server and the key lines, with an Open Pi Pilot link.</span><span class="btns"><button class="btn" id="tgRemove" hidden>Remove</button><button class="btn" id="tgSample" data-tip="Sends one message showing every style Telegram allows: bold, italic, code, quotes, spoilers and links">Send Sample</button><button class="btn" id="tgTest">Send Test Message</button><button class="btn primary" id="tgSave">Save</button></span></div>
         </div>
       </div>
 
       <div class="panel admin-only" id="s-alerts">
         <div class="ph"><h3>Alerts</h3><span class="aside">Per Server, Never A Flood</span></div>
         <div class="rows alertrows" id="alertRows"></div>
+      </div>
+
+      <div class="panel admin-only" id="s-ct" hidden>
+        <div class="ph"><h3>Containers</h3><span class="aside">For Servers With Docker</span></div>
+        <div class="rows alertrows ctalerts" id="ctAlertRows"></div>
+        <div class="rows ctrows">
+          <div class="cthead"><span><b>Template Lists</b><small>The community app lists offered by +Deploy → From Template. Show On picks which servers see a list: ARM for a Raspberry Pi, x86 for most PCs and cloud servers. A {arch} in an address becomes amd64, arm64 or arm32.</small></span><span class="btns"><button class="btn" id="ctReset">Reset To Defaults</button><button class="btn" id="ctAdd"><svg class="ico"><use href="#i-plus"/></svg>Add List</button></span></div>
+          <div class="ctsrcs" id="ctSrcs"></div>
+          <div><span><b>Your Own Templates</b><small>Paste a template list in Portainer's format (version 2 or 3). It shows on every server that has Docker.</small></span><span class="btns"><span class="aside" id="ctCustomInfo">None</span><button class="btn" id="ctCustom">Paste Templates…</button></span></div>
+          <div><span><b>Data Folder</b><small>Where apps from templates keep their data: this folder, then the deployment's name.</small></span><span class="mailin"><input class="search plainin mono" id="ctRoot" placeholder="/data" spellcheck="false" autocomplete="off" aria-label="Data folder"></span></div>
+          <div class="mailfoot"><span class="mailnote"><svg class="ico"><use href="#i-download"/></svg>Lists are downloaded when the gallery first opens on a server, then refreshed once a day in the background. A template only fills in the Compose window: nothing is deployed until you Check and Deploy.</span><span class="btns"><button class="btn primary" id="ctSave" disabled>Save</button></span></div>
+        </div>
       </div>
 
       <div class="split">

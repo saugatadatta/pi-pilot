@@ -165,17 +165,23 @@ def _friendly(e):
     return str(e)[:200] or e.__class__.__name__
 
 
-async def send(subject, html_body, text_body, s=None):
-    """Raises RuntimeError with a plain reason when it can't send."""
+async def send(subject, html_body, text_body, s=None, meta=None):
+    """Raises RuntimeError with a plain reason when it can't send. Every try goes in the message log."""
+    import msglog
     s = s or settings()
-    if not (s.get("host") and s.get("from_addr") and s.get("to")):
-        raise RuntimeError("Email isn't set up: App Settings → Email")
     try:
-        await asyncio.get_running_loop().run_in_executor(None, _send_sync, s, subject, html_body, text_body)
-    except RuntimeError:
+        if not (s.get("host") and s.get("from_addr") and s.get("to")):
+            raise RuntimeError("Email isn't set up: App Settings → Email")
+        try:
+            await asyncio.get_running_loop().run_in_executor(None, _send_sync, s, subject, html_body, text_body)
+        except RuntimeError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError(_friendly(e)) from None
+    except RuntimeError as e:
+        msglog.record("email", False, subject, text_body, meta, str(e))
         raise
-    except Exception as e:  # noqa: BLE001
-        raise RuntimeError(_friendly(e)) from None
+    msglog.record("email", True, subject, text_body, meta)
 
 
 # ---------------- the update report ----------------
@@ -296,7 +302,7 @@ def register(app):
         entries, started, took = sample()
         subject, body, text = render("Test", entries, started, took, s.get("link", ""))
         try:
-            await send("Pi Pilot · Test email", body, "This is a test email from Pi Pilot.\n\n" + text, s)
+            await send("Pi Pilot · Test email", body, "This is a test email from Pi Pilot.\n\n" + text, s, meta={"kind": "test"})
         except RuntimeError as e:
             raise HTTPError(502, str(e)) from None
         return json_response({"ok": True, "to": s["to"]})

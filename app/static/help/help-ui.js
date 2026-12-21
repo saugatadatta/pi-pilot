@@ -87,7 +87,7 @@
   }
 
   // which topic fits what is on screen now
-  const SEC = { "s-servers": "settings-servers", "s-key": "settings-key", "s-watch": "settings-watch", "s-mail": "settings-mail", "s-tg": "settings-telegram", "s-time": "settings-time", "s-alerts": "settings-alerts",
+  const SEC = { "s-servers": "settings-servers", "s-key": "settings-key", "s-watch": "settings-watch", "s-notify": "settings-notify", "s-mail": "settings-notify", "s-tg": "settings-notify", "s-time": "settings-time", "s-alerts": "settings-alerts", "s-ct": "settings-containers",
     "s-account": "settings-account", "s-users": "settings-users", "s-look": "settings-look", "s-about": "start" };
   function context() {
     if ($("#addScrim")?.classList.contains("on")) return "add-server";
@@ -100,6 +100,7 @@
     const f = pane.tagName === "IFRAME" ? pane : pane.querySelector("iframe");
     try {
       const d = f.contentDocument;
+      if (d.querySelector("#tplScrim.on")) return "templates";
       if (d.querySelector("#cpScrim.on")) return "compose";
       if (d.querySelector("#auScrim.on")) return "autoupdate";
       const v = (f.contentWindow.location.hash || "").slice(1);

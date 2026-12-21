@@ -227,7 +227,7 @@ async function openCompose(name) {
   $("#cpName").closest(".field").dataset.tip = d.by === "pp" && !CP.ro ? "Type a new name to rename this deployment" : "";
   $("#cpYaml").value = d.text; $("#cpYaml").readOnly = CP.ro; $("#cpFileName").textContent = d.file.split("/").pop();
   cpEnvRows(d.env || []); cpNameTag();
-  const note = $("#cpNote"); note.hidden = false;
+  const note = $("#cpNote"); note.hidden = false; note.classList.remove("warn");
   note.innerHTML = d.by === "portainer" ? `${ico("lock")}<span>Portainer made this deployment, so the file is view only here. Change it in Portainer so the two stay in step.</span>`
     : !d.writable ? `${ico("lock")}<span>The file isn't writable by the user Pi Pilot signs in as, so it's view only.</span>`
     : d.by === "compose" ? `${ico("file")}<span>Pi Pilot edits this file in place, keeps the old one in .pp-backup, then redeploys only what changed.</span>`
@@ -241,7 +241,25 @@ function closeCompose() {
   if (CP.running) { $("#cpScrim").classList.remove("on"); toast("The deploy keeps running. Its result shows in notifications."); return; }
   $("#cpScrim").classList.remove("on"); cpSide(false); CP.es?.close(); CP.es = null;
 }
-$("#cpDeploy").onclick = () => openCompose(null);
+// +Deploy: your own compose file, or one built from a community template
+$("#cpDeploy").onclick = e => {
+  const btn = e.currentTarget; e.stopPropagation();
+  if (menuFrom === btn && menu.classList.contains("on")) { closeMenu(); return; }
+  menuAt(btn, `<button data-v="write" class="mi2"><span><b>Write Compose</b><small>Paste, write or upload your own file</small></span></button>
+    <button data-v="tpl" class="mi2"><span><b>From Template</b><small>Pick an app from the community lists</small></span></button>`, v => v === "tpl" ? openTemplates() : openCompose(null));
+  menu.style.left = btn.getBoundingClientRect().left + "px";
+  if (menuFrom) menuFrom.classList.remove("open");
+  menuFrom = btn; btn.classList.add("open");
+};
+// a compose file someone else made (a template): a new deployment, ready for Check
+function openComposeWith({ name, yaml, env = [], note = "", warn = false }) {
+  openCompose(null);
+  $("#cpName").value = name; cpNameTag();
+  $("#cpYaml").value = yaml; cpEnvRows(env);
+  if (note) { const el = $("#cpNote"); el.hidden = false; el.classList.toggle("warn", warn); el.innerHTML = `${ico(warn ? "alert" : "file")}<span>${note}</span>`; }
+  cpStale(); cpGutter();
+  setTimeout(() => $("#cpValidate").focus(), 80);
+}
 $("#cpClose").onclick = closeCompose;
 $("#cpCancel").onclick = closeCompose;
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#cpScrim").classList.contains("on") && !$("#menu").classList.contains("on") && !document.querySelector("#codeScrim.on")) closeCompose(); });

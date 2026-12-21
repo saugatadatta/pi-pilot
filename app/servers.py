@@ -117,6 +117,8 @@ class Server:
             "auth": self.cfg.get("auth", "app"), "spa": bool(self.cfg.get("spa")), "spa_cfg": self.cfg.get("spa") or None,
             "watch": self.cfg.get("watch", True), "os": self.cfg.get("os") or inf.get("os", ""), "os_id": self.cfg.get("os_id") or inf.get("os_id", ""),
             "kind": self.cfg.get("kind") or ("pi" if inf.get("pi") else ""), "added": self.cfg.get("added"),
+            # Docker: what the server said once its tab opened, else what the Add Server check found
+            "docker": bool(inf.get("docker")) if inf else self.cfg.get("docker"),   # None: not known yet
             "online": bool(online), "error": "" if online else (lv.error or h.last_error), "down_since": h.down_since,
             "rtt": h.rtt_ms, "rate": lv.interval, "cpu": cpu, "temp": last.get("temp"),
             "mem": round(100 - mem.get("avail", 0) * 100 / mem["total"]) if mem.get("total") else None,
@@ -447,7 +449,8 @@ for f in ufw nft; do PATH=$PATH:/usr/sbin:/sbin command -v $f >/dev/null && prin
         auth = "key"
     cfg = {"id": sid, "name": c["name"], "host": c["host"], "port": c["port"], "user": c["user"], "auth": auth,
            "spa": c["spa"] or None, "watch": True, "added": time.time(), "fp": fp,
-           "os": d.get("os", ""), "os_id": d.get("os_id", ""), "kind": "pi" if d.get("pi") else "", "hostname": d.get("hostname", "")}
+           "os": d.get("os", ""), "os_id": d.get("os_id", ""), "kind": "pi" if d.get("pi") else "", "hostname": d.get("hostname", ""),
+           "docker": bool(d.get("docker"))}
     registry.add(cfg)
     log.info("added server %s (%s@%s:%s)", sid, c["user"], c["host"], c["port"])
     return {"ok": True, "id": sid, "fp": fp}

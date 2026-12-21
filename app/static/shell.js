@@ -370,7 +370,7 @@ async function loadSettings() {
     api("/api/app/key").then(k => { $("#keyLine").textContent = k.line; $("#keyFp").textContent = `Fingerprint ${k.fingerprint}`; $("#keyAside").textContent = `On ${k.used_by} Server${k.used_by === 1 ? "" : "s"}`; }).catch(() => {});
     loadUsers();
     loadMail();
-    loadNotify(); loadTime();
+    loadNotify(); loadTime(); loadCt();
   }
   // after a refresh, come back to the section you were on (once: switching tabs later keeps your own scroll)
   if (!loadSettings.restored) {
@@ -379,7 +379,80 @@ async function loadSettings() {
     if (sec && document.getElementById(sec)) setTimeout(() => goSec(sec), 600);
   }
 }
+// ===================== App Settings → Containers =====================
+let CTS = null;
+const ctDate = t => { if (!t) return "–"; const d = new Date(t * 1000); return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }); };
+const CT_SHOW = [["all", "All Servers"], ["arm", "ARM (Raspberry Pi)"], ["x86", "x86 (PC, Cloud)"]];
+function ctVisible() {
+  // shown once any server has Docker, or hasn't been checked yet
+  const on = SERVERS.some(s => s.docker !== false);
+  $("#ctNav").hidden = $("#s-ct").hidden = !on;
+}
+async function loadCt() {
+  ctVisible();
+  try { CTS = await api("/api/app/templates"); } catch (e) { $("#ctSrcs").innerHTML = `<p class="muted small ctempty">${esc(e.message)}</p>`; return; }
+  CTS.edit = CTS.sources.map(x => ({ ...x }));
+  renderCt();
+}
+function renderCt() {
+  const when = ctDate;
+  $("#ctSrcs").innerHTML = CTS.edit.map((s, i) => {
+    const inf = CTS.info?.[s.id];
+    return `<div class="ctsrc ${s.on ? "" : "off"}" data-i="${i}">
+      <button class="switch" role="switch" aria-checked="${s.on}" aria-label="Use ${esc(s.name || "this list")}" data-ct="on"></button>
+      <input class="search plainin ctname" value="${esc(s.name)}" placeholder="Name" maxlength="40" data-ct="name" aria-label="List name">
+      <input class="search plainin mono cturl" value="${esc(s.url)}" placeholder="https://…/templates.json" data-ct="url" spellcheck="false" autocomplete="off" aria-label="List address">
+      <button class="select ctshow" data-ct="show" data-tip="Which servers see this list"><span>${esc(CT_SHOW.find(x => x[0] === s.show)?.[1] || "All Servers")}</span>${ico("chev")}</button>
+      <span class="ctinfo">${inf ? `<b>${inf.count} apps</b><small>Updated ${when(inf.updated)}</small><small>Downloaded ${ago(inf.fetched).toLowerCase()}</small>` : `<small>Not downloaded yet</small>`}</span>
+      <button class="iconbtn" data-ct="del" data-tip="Remove This List" aria-label="Remove ${esc(s.name)}">${ico("trash")}</button></div>`;
+  }).join("") || `<p class="muted small ctempty">No lists. Add one, or Reset To Defaults.</p>`;
+  $("#ctRoot").value = CTS.data_root;
+  $("#ctCustomInfo").textContent = CTS.custom ? `${CTS.custom_n} app${CTS.custom_n === 1 ? "" : "s"} · ${ctDate(CTS.custom_t)}` : "None";
+  $("#ctCustom").textContent = CTS.custom ? "Edit Templates…" : "Paste Templates…";
+  ctDirty(false);
+}
+function ctDirty(on = true) { $("#ctSave").disabled = !on; }
+$("#ctSrcs").addEventListener("input", e => {
+  const r = e.target.closest("[data-i]"), k = e.target.dataset.ct; if (!r || !k) return;
+  CTS.edit[+r.dataset.i][k] = e.target.value; ctDirty();
+});
+$("#ctSrcs").addEventListener("click", e => {
+  const b = e.target.closest("[data-ct]"), r = e.target.closest("[data-i]"); if (!b || !r) return;
+  const s = CTS.edit[+r.dataset.i];
+  if (b.dataset.ct === "on") { s.on = !s.on; b.setAttribute("aria-checked", s.on); r.classList.toggle("off", !s.on); ctDirty(); }
+  else if (b.dataset.ct === "del") { CTS.edit.splice(+r.dataset.i, 1); renderCt(); ctDirty(); }
+  else if (b.dataset.ct === "show") { e.stopPropagation(); pick(b, CT_SHOW, s.show, v => { s.show = v; b.querySelector("span").textContent = CT_SHOW.find(x => x[0] === v)[1]; ctDirty(); }); }
+});
+$("#ctAdd").onclick = () => {
+  CTS.edit.push({ id: "", name: "", url: "", show: "all", on: true }); renderCt(); ctDirty();
+  $("#ctSrcs .ctsrc:last-child .ctname").focus();
+};
+$("#ctReset").onclick = async () => {
+  if (!await gdlg({ title: "Reset Template Lists", html: `<p>Go back to Pi Pilot's four lists: pi-hosted, LinuxServer.io, Portainer and Lissy93? Lists you added are removed; your pasted templates stay.</p>`, ok: "Reset" })) return;
+  try { CTS = { ...await api("/api/app/templates", { reset: true }) }; CTS.edit = CTS.sources.map(x => ({ ...x })); renderCt(); toast("Template lists reset", "ok"); }
+  catch (e) { toast(e.message, "bad"); }
+};
+$("#ctRoot").addEventListener("input", () => ctDirty());
+$("#ctSave").onclick = async () => {
+  const b = $("#ctSave"); b.disabled = true;
+  try {
+    CTS = await api("/api/app/templates", { sources: CTS.edit, data_root: $("#ctRoot").value.trim() });
+    CTS.edit = CTS.sources.map(x => ({ ...x })); renderCt(); toast("Container settings saved", "ok");
+  } catch (e) { toast(e.message, "bad"); b.disabled = false; }
+};
+$("#ctCustom").onclick = () => gdlg({
+  title: "Your Own Templates", wide: true, ok: "Save", cls: "btn primary",
+  html: `<p class="muted small" style="margin:0 0 10px">Paste the whole file: <span class="mono">{ "version": "3", "templates": [ … ] }</span>. Clear the box and save to remove them.</p>
+    <textarea class="search plainin mono cttext" id="ctText" spellcheck="false" autocomplete="off" placeholder='{ "version": "3", "templates": [] }'>${esc(CTS.custom || "")}</textarea>`,
+  run: async () => {
+    const d = await api("/api/app/templates", { custom: $("#ctText").value });
+    CTS = { ...d, edit: CTS.edit }; renderCt();
+    toast(d.custom ? `${d.custom_n} template${d.custom_n === 1 ? "" : "s"} saved` : "Your templates are removed", "ok");
+  },
+});
+
 function renderServers() {
+  ctVisible();
   const on = SERVERS.filter(s => s.online).length;
   $("#srvAside").textContent = `${SERVERS.length} Server${SERVERS.length === 1 ? "" : "s"} · ${on} Online`;
   $("#aboutCount").textContent = `${SERVERS.length} server${SERVERS.length === 1 ? "" : "s"}`;
@@ -628,11 +701,12 @@ $("#gBody").addEventListener("change", e => { if (e.target.name === "nurole") $(
 // ===================== Telegram and alerts =====================
 let NOTE = null;
 const AL_KINDS = [
-  ["autoupdate", "Automatic Container Updates", "One message per update run, even when Pi Pilot updates itself. Which outcomes count is set per container under Containers → Auto-Update."],
+  ["autoupdate", "Automatic Container Updates", "One message per update run and server, even when Pi Pilot updates itself. A retry that works sends its own message."],
   ["security", "Security Updates Installed", "When a server's own automatic security updates install something: which packages, and whether a restart is needed."],
   ["weekly", "Weekly Update Report", "Waiting OS updates (security ones first), restart needed, and the week's container updates. Skipped when there's nothing to report."],
   ["problems", "Problems And Recovery", "A red health check that lasts 10 minutes, and again once it's fixed. Each problem once; at most one message every 30 minutes per server."],
 ];
+const AL_CT = ["autoupdate"];        // container alerts live under App Settings → Containers
 const DAYS = [["mon", "Monday"], ["tue", "Tuesday"], ["wed", "Wednesday"], ["thu", "Thursday"], ["fri", "Friday"], ["sat", "Saturday"], ["sun", "Sunday"]];
 async function loadNotify() { try { NOTE = await api("/api/app/notify"); renderNotify(); } catch (e) { toast(e.message, "bad"); } }
 function srvLabel(sv) {
@@ -652,13 +726,17 @@ function renderNotify() {
     const tip = ready ? "" : ch === "email" ? "Set up Email first" : "Set up Telegram first";
     return `<button type="button" class="${on ? "on" : ""} ${!ready ? "off" : ""}" data-al-ch="${ch}" ${tip ? `data-tip="${tip}"` : ""}>${ch === "email" ? "Email" : "Telegram"}</button>`;
   };
-  $("#alertRows").innerHTML = AL_KINDS.map(([k, name, txt]) => {
+  const alRow = ([k, name, txt]) => {
     const a = NOTE.alerts[k];
     return `<div class="alrow ${a.on ? "" : "is-off"}" data-kind="${k}"><span><b>${esc(name)}</b><small>${esc(txt)}</small></span>
       <span class="alctl"><span class="tabs multi">${chan(k, a, "email")}${chan(k, a, "tg")}</span>
       <button type="button" class="btn sm alsrv" data-al-srv data-tip="Which servers send this">${esc(srvLabel(a.servers))}</button>
       <button type="button" class="switch" role="switch" aria-checked="${a.on}" data-al-on aria-label="${esc(name)}"></button></span></div>`;
-  }).join("") + `<div class="alrow alweek"><span><b>Weekly Report Time</b><small>${schedBy() === "pp" ? "By Pi Pilot's clock" : "By each server's own clock"}, as set under Time. Each server sends its own report.</small></span>
+  };
+  $("#ctAlertRows").innerHTML = `<div class="cthead"><span><b>Notifications</b><small>Email and Telegram for container updates. They also show in the bell, as always.</small></span></div>`
+    + AL_KINDS.filter(x => AL_CT.includes(x[0])).map(alRow).join("")
+    + `<div class="mailfoot"><span class="mailnote"><svg class="ico"><use href="#i-bell"/></svg>Which outcomes count (updated, failed, update waiting) is set per container under Containers → Auto-Update on each server.</span><span class="btns"><button class="btn primary" id="ctAlSave">Save</button></span></div>`;
+  $("#alertRows").innerHTML = AL_KINDS.filter(x => !AL_CT.includes(x[0])).map(alRow).join("") + `<div class="alrow alweek"><span><b>Weekly Report Time</b><small>${schedBy() === "pp" ? "By Pi Pilot's clock" : "By each server's own clock"}, as set under Time. Each server sends its own report.</small></span>
       <span class="alctl"><button type="button" class="select" id="alDay">${esc(DAYS.find(d => d[0] === NOTE.weekly.day)[1])}</button><input class="search plainin mono altime" id="alAt" value="${esc(NOTE.weekly.at)}" maxlength="5" aria-label="Time" spellcheck="false">
       <button type="button" class="btn sm" id="alNow" data-tip="Send one server's report now, even with nothing to report">Send Now…</button></span></div>
     <div class="mailfoot"><span class="mailnote"><svg class="ico"><use href="#i-bell"/></svg>Alerts also show in the bell as always. Email and Telegram are only sent for what's switched on here.</span><span class="btns"><button class="btn primary" id="alSave">Save</button></span></div>`;
@@ -713,16 +791,16 @@ $("#timeRows").addEventListener("click", async e => {
   catch (err) { toast(err.message, "bad"); }
 });
 
-function alForm() {
+function alForm(box = "#alertRows", weekly = true) {
   const alerts = {};
-  $$("#alertRows .alrow[data-kind]").forEach(r => {
+  $$(`${box} .alrow[data-kind]`).forEach(r => {
     const k = r.dataset.kind;
     alerts[k] = { on: $("[data-al-on]", r).getAttribute("aria-checked") === "true", email: $('[data-al-ch="email"]', r).classList.contains("on"),
       tg: $('[data-al-ch="tg"]', r).classList.contains("on"), servers: NOTE.alerts[k].servers };
   });
-  return { alerts, weekly: { day: $("#alertRows").dataset.day, at: $("#alAt").value.trim() } };
+  return weekly ? { alerts, weekly: { day: $("#alertRows").dataset.day, at: $("#alAt").value.trim() } } : { alerts };
 }
-$("#alertRows").addEventListener("click", async e => {
+async function alClick(e) {
   const row = e.target.closest(".alrow[data-kind]"), k = row?.dataset.kind;
   const ch = e.target.closest("[data-al-ch]");
   if (ch) {
@@ -748,11 +826,15 @@ $("#alertRows").addEventListener("click", async e => {
     });
     return;
   }
-  if (e.target.closest("#alSave")) {
-    const b = $("#alSave"); b.disabled = true;
-    try { NOTE = await api("/api/app/notify", alForm()); renderNotify(); toast("Alerts saved", "ok"); } catch (err) { toast(err.message, "bad"); } finally { b.disabled = false; }
+  const save = e.target.closest("#alSave, #ctAlSave");
+  if (save) {
+    const ct = save.id === "ctAlSave"; save.disabled = true;
+    try { NOTE = await api("/api/app/notify", alForm(ct ? "#ctAlertRows" : "#alertRows", !ct)); renderNotify(); toast(ct ? "Container notifications saved" : "Alerts saved", "ok"); }
+    catch (err) { toast(err.message, "bad"); } finally { save.disabled = false; }
   }
-});
+}
+$("#alertRows").addEventListener("click", alClick);
+$("#ctAlertRows").addEventListener("click", alClick);
 const tgForm = () => ({ token: $("#tgToken").value.trim(), chat: $("#tgChat").value.trim(), chat_name: $("#tgChat").dataset.name || "" });
 $("#tgChat").addEventListener("input", () => { delete $("#tgChat").dataset.name; });
 $("#tgFind").onclick = async () => {
@@ -770,6 +852,52 @@ $("#tgSave").onclick = async () => {
   const b = $("#tgSave"); b.disabled = true;
   try { NOTE = await api("/api/app/notify", { tg: tgForm() }); renderNotify(); toast("Telegram settings saved", "ok"); } catch (e) { toast(e.message, "bad"); } finally { b.disabled = false; }
 };
+$("#tgSample").onclick = async () => {
+  const b = $("#tgSample"), t = b.textContent; b.disabled = true; b.textContent = "Sending…";
+  try { await api("/api/app/notify/tg/sample", {}); toast("Sample sent: check Telegram", "ok"); }
+  catch (e) { toast(e.message, "bad"); }
+  b.disabled = false; b.textContent = t;
+};
+
+// ===================== Email and Telegram log =====================
+const ML_KIND = { autoupdate: "Auto-Update", security: "Security Updates", weekly: "Weekly Report", problems: "Problems", test: "Test" };
+const ML = { items: [], ch: "", res: "", open: -1 };
+function mlRender() {
+  const list = ML.items.filter(x => (!ML.ch || x.ch === ML.ch) && (!ML.res || (ML.res === "ok") === x.ok));
+  const n = (ch, res) => ML.items.filter(x => (!ch || x.ch === ch) && (!res || (res === "ok") === x.ok)).length;
+  const tab = (k, v, label, c) => `<button data-ml-${k}="${v}" class="${ML[k] === v ? "on" : ""}">${label}<span class="mlc">${c}</span></button>`;
+  $("#gBody .mlbar").innerHTML = `<div class="tabs">${tab("ch", "", "All", n("", ML.res))}${tab("ch", "email", "Email", n("email", ML.res))}${tab("ch", "tg", "Telegram", n("tg", ML.res))}</div>
+    <div class="tabs">${tab("res", "", "All", n(ML.ch, ""))}${tab("res", "ok", "Sent", n(ML.ch, "ok"))}${tab("res", "bad", "Failed", n(ML.ch, "bad"))}</div>`;
+  $("#gBody .mllist").innerHTML = list.length ? list.map(x => {
+    const i = ML.items.indexOf(x), open = ML.open === i;
+    return `<div class="mlrow${open ? " open" : ""}" data-ml-row="${i}">
+      <span class="mlres ${x.ok ? "ok" : "bad"}">${ico(x.ok ? "check" : "alert")}${x.ok ? "Sent" : "Failed"}</span>
+      <span class="mlmain"><b>${esc(x.subject || "(no title)")}</b><small>${ico(x.ch === "tg" ? "send" : "mail")}${x.ch === "tg" ? "Telegram" : "Email"}${x.server ? " · " + esc(x.server) : ""}${x.kind ? " · " + esc(ML_KIND[x.kind] || x.kind) : ""}</small></span>
+      <span class="mlwhen">${esc(fmtWhen(x.t))}</span>${ico("chev")}
+      ${open ? `<div class="mlbody">${x.error ? `<p class="mlerr">${esc(x.error)}</p>` : ""}<pre>${esc(x.body || "")}</pre></div>` : ""}</div>`;
+  }).join("") : `<p class="muted mlempty">Nothing here yet.</p>`;
+}
+const fmtWhen = t => { const d = new Date(t * 1000), now = new Date(), y = new Date(now - 864e5);
+  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === now.toDateString() ? `Today ${hm}` : d.toDateString() === y.toDateString() ? `Yesterday ${hm}` : `${d.toLocaleDateString([], { day: "numeric", month: "short" })} ${hm}`; };
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-msglog]"); if (!b) return;
+  let d; try { d = await api("/api/app/notify/log"); } catch (err) { return toast(err.message, "bad"); }
+  Object.assign(ML, { items: d.items, ch: b.dataset.msglog === "all" ? "" : b.dataset.msglog, res: "", open: -1 });
+  gdlg({ title: "Email And Telegram Log", ok: "", cancel: "Close", wide: true,
+    html: `<p>Every message Pi Pilot sent or tried to send, newest first. Kept for ${d.keep_days} days, up to ${d.keep_max.toLocaleString()} messages. Click one to read it.</p>
+      <div class="mlbar"></div><div class="mllist"></div>` });
+  $("#gDialog").classList.add("mailwide");
+  mlRender();
+});
+$("#gBody").addEventListener("click", e => {
+  const c = e.target.closest("[data-ml-ch]"), r = e.target.closest("[data-ml-res]"), row = e.target.closest("[data-ml-row]");
+  if (c) ML.ch = c.dataset.mlCh; else if (r) ML.res = r.dataset.mlRes;
+  else if (row && !e.target.closest(".mlbody")) { const i = +row.dataset.mlRow; ML.open = ML.open === i ? -1 : i; }
+  else return;
+  mlRender();
+});
+
 $("#tgTest").onclick = async () => {
   const b = $("#tgTest"), t = b.textContent; b.disabled = true; b.textContent = "Sending…";
   try { await api("/api/app/notify/tg/test", tgForm()); toast("Test message sent: check Telegram", "ok"); } catch (e) { toast(e.message, "bad"); } finally { b.disabled = false; b.textContent = t; }

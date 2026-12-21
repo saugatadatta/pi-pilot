@@ -90,14 +90,14 @@ CODE_ROUTES = (
     ("/api/backup/", "backups"), ("/api/storage/clean", "backups"),
     ("/api/procs/", "terminal"), ("/api/users/sessions/", "terminal"), ("/api/firewall/", "firewall"),
     ("/api/overclock/", "hardware"), ("/api/hardware/", "hardware"), ("/api/users/keys", "sshkeys"),
-    ("/api/app/servers", "servers"), ("/api/app/users", "users"),
+    ("/api/app/templates", "compose"), ("/api/app/servers", "servers"), ("/api/app/users", "users"),
     ("/api/app/smtp", "alerts"), ("/api/app/notify", "alerts"), ("/api/alerts/", "alerts"),
 )
 # never ask: signing in, reading the bell, typing into an open terminal, checks and measurements that change
 # nothing, and the safety steps (cancel an overclock trial, keep a firewall change, stop a running job)
 CODE_NEVER = ("/api/auth/", "/api/notes/", "/api/term/", "/api/compose/check", "/api/app/servers/test",
               "/api/app/notify/tg/chats", "/api/overclock/cancel", "/api/firewall/confirm", "/api/jobs/",
-              "/api/storage/scan", "/api/storage/speedtest", "/api/network/")
+              "/api/storage/scan", "/api/storage/speedtest", "/api/network/", "/api/templates/")
 SECURITY_FRESH = 30          # changing the security settings themselves needs a code from just now
 
 
@@ -119,7 +119,7 @@ async def code_group(req):
             return g
     return "*"
 RO_ALLOWED_POST = ("/api/auth/", "/api/notes/read")
-RO_BLOCKED_GET = ("/api/term", "/api/backup", "/api/app/", "/api/users", "/api/logs/export", "/api/compose")   # GET /api/app/servers is let through below
+RO_BLOCKED_GET = ("/api/term", "/api/backup", "/api/app/", "/api/users", "/api/logs/export", "/api/compose", "/api/templates")   # GET /api/app/servers is let through below
 RO_OPEN_GET = ("/api/app/servers",)
 
 

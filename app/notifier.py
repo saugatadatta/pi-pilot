@@ -105,13 +105,43 @@ async def _tg(token, method, payload=None):
     return await asyncio.get_running_loop().run_in_executor(None, _tg_call, token, method, payload)
 
 
-async def tg_send(text, tg=None):
+# Everything Telegram's HTML mode can show: no colours, tables, fonts or pictures inside the text.
+TG_SAMPLE = """<b>Pi Pilot · Formatting sample</b>
+This shows every style a Telegram message can use.
+
+<b>Bold</b>, <i>italic</i>, <u>underline</u>, <s>strike-through</s> and <b><i>bold italic</i></b>
+Inline code: <code>docker compose up -d</code>
+
+<pre><code class="language-bash">docker image ls
+docker compose pull &amp;&amp; docker compose up -d</code></pre>
+<blockquote><b>RPISD</b> · 2 containers updated
+routerdash 1.4.2 → 1.4.3
+cloudflared 2026.11.1 → 2026.12.0</blockquote>
+<blockquote expandable><b>Expandable quote</b>: tap to open
+Line 2 of a longer report
+Line 3 of a longer report
+Line 4 of a longer report
+Line 5 of a longer report</blockquote>
+Spoiler: <tg-spoiler>tap to reveal</tg-spoiler>
+Emoji work too: ✅ ⚠️ 🔄 🔒
+<a href="https://github.com/saugatadatta/pi-pilot">A link</a>"""
+
+
+async def tg_send(text, tg=None, meta=None):
+    """Every try goes in the message log; the first line is its title."""
+    import msglog
     tg = tg or settings()["tg"]
-    if not (tg.get("token_enc") and tg.get("chat")):
-        raise RuntimeError("Telegram isn't set up: App Settings → Telegram")
-    if len(text) > TG_MAX:
-        text = text[:TG_MAX - 40].rsplit("\n", 1)[0] + "\n…and more in Pi Pilot"
-    await _tg(_token(tg), "sendMessage", {"chat_id": tg["chat"], "text": text, "parse_mode": "HTML", "disable_web_page_preview": True})
+    title = msglog.plain(text.split("\n", 1)[0])
+    try:
+        if not (tg.get("token_enc") and tg.get("chat")):
+            raise RuntimeError("Telegram isn't set up: App Settings → Telegram")
+        if len(text) > TG_MAX:
+            text = text[:TG_MAX - 40].rsplit("\n", 1)[0] + "\n…and more in Pi Pilot"
+        await _tg(_token(tg), "sendMessage", {"chat_id": tg["chat"], "text": text, "parse_mode": "HTML", "disable_web_page_preview": True})
+    except RuntimeError as e:
+        msglog.record("tg", False, title, text, meta, str(e))
+        raise
+    msglog.record("tg", True, title, text, meta)
 
 
 # ---------------- sending one alert ----------------
@@ -128,16 +158,19 @@ async def deliver(kind, srv_id, email=None, tg=None, force=None):
     """email: (subject, html, text); tg: Telegram HTML. Sends to the channels this alert uses.
     force: (email, tg) to override the alert's own switches (used by the auto-update email). Returns a list of notes."""
     want_mail, want_tg = force if force is not None else wants(kind, srv_id)
+    from servers import registry
+    srv = registry.get(srv_id)
+    meta = {"kind": kind, "server": srv.name if srv else srv_id}
     notes = []
     if want_mail and email:
         try:
-            await mailer.send(*email)
+            await mailer.send(*email, meta=meta)
             notes.append(("Email sent", "muted"))
         except RuntimeError as e:
             notes.append((f"Email not sent: {e}", "bad"))
     if want_tg and tg:
         try:
-            await tg_send(tg)
+            await tg_send(tg, meta=meta)
             notes.append(("Telegram message sent", "muted"))
         except RuntimeError as e:
             notes.append((f"Telegram message not sent: {e}", "bad"))
@@ -226,6 +259,25 @@ def register(app):
                 chats[str(c["id"])] = {"id": str(c["id"]), "name": name[:80], "type": c.get("type", "")}
         return json_response({"bot": (me or {}).get("username", ""), "chats": list(chats.values())})
 
+    @app.route("GET", "/api/app/notify/log")
+    async def msg_log(req):
+        import msglog
+        ch = req.query.get("ch", "")
+        return json_response({"items": msglog.items(ch if ch in ("email", "tg") else ""),
+                              "keep_days": msglog.KEEP_DAYS, "keep_max": msglog.KEEP_MAX})
+
+    @app.route("POST", "/api/app/notify/tg/sample")
+    async def tg_sample(req):
+        """One message using every style Telegram's HTML allows, to see what alerts could look like."""
+        tg = settings()["tg"]
+        if not (tg.get("token_enc") and tg.get("chat")):
+            raise HTTPError(400, "Set up and save Telegram first")
+        try:
+            await tg_send(TG_SAMPLE + tg_link(), tg, meta={"kind": "test"})
+        except RuntimeError as e:
+            raise HTTPError(502, str(e)) from None
+        return json_response({"ok": True})
+
     @app.route("POST", "/api/app/notify/tg/test")
     async def tg_test(req):
         b = await req.json()
@@ -233,7 +285,8 @@ def register(app):
         if not tg.get("chat"):
             raise HTTPError(400, "Pick or enter the chat ID first")
         try:
-            await tg_send("<b>Pi Pilot · Test message</b>\nTelegram alerts work. Turn alerts on under App Settings → Alerts." + tg_link(), tg)
+            await tg_send("<b>Pi Pilot · Test message</b>\nTelegram alerts work. Turn alerts on under App Settings → Alerts." + tg_link(), tg,
+                          meta={"kind": "test"})
         except RuntimeError as e:
             raise HTTPError(502, str(e)) from None
         return json_response({"ok": True})
