@@ -10,7 +10,7 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
 
 ![Pi Pilot, light theme: the Performance screen in the light theme](docs/screenshot-light.png)
 
-[![MIT licence](https://img.shields.io/badge/licence-MIT-e11d63)](LICENSE) ![Version 1.0.15](https://img.shields.io/badge/version-1.0.15-0ea5e9)
+[![MIT licence](https://img.shields.io/badge/licence-MIT-e11d63)](LICENSE) ![Version 1.0.16](https://img.shields.io/badge/version-1.0.16-0ea5e9)
 
 **Contents** — [Highlights](#highlights) · [Requirements](#requirements) · [Install](#install) ·
 [First run](#first-run) · [Adding servers](#adding-servers) · [Screens](#screens) · [Security](#security) ·
@@ -93,7 +93,7 @@ docker compose -f docker/docker-compose.yml up -d
 
 The image is `ghcr.io/saugatadatta/pi-pilot:latest`, built by GitHub Actions on every push to `main`. The page is on
 port **8770**: `http://<docker-host>:8770`. To stay on a release, use a version tag instead of `latest`, such as
-`ghcr.io/saugatadatta/pi-pilot:1.0.15` (see [Versions](#versions)).
+`ghcr.io/saugatadatta/pi-pilot:1.0.16` (see [Versions](#versions)).
 
 ### Windows, one click
 
