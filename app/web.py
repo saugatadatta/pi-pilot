@@ -11,6 +11,8 @@ import re
 import time
 import urllib.parse
 
+import timing
+
 log = logging.getLogger("pipilot.web")
 MAX_BODY = 2 * 1024 * 1024          # JSON bodies
 MAX_UPLOAD = 4 * 1024 * 1024 * 1024  # backup uploads stream to disk
@@ -166,6 +168,7 @@ class Stream:
 class App:
     def __init__(self, static_dir):
         self.routes = []
+        self.patterns = {}
         self.static_dir = static_dir
         self.middleware = None
 
@@ -176,6 +179,7 @@ class App:
 
         def deco(fn):
             self.routes.append((method, rx, fn, auth))
+            self.patterns[rx] = pattern
             return fn
         return deco
 
@@ -203,6 +207,7 @@ class App:
             query = dict(urllib.parse.parse_qsl(u.query))
             req = Request(method, path, query, headers, reader, peer)
             t0 = time.monotonic()
+            tally = timing.start() if path.startswith("/api/") else None
             try:
                 try:
                     res = await self.dispatch(req)
@@ -215,6 +220,12 @@ class App:
             except Exception as e:  # noqa: BLE001
                 log.exception("handler error on %s %s", method, path)
                 res = json_response({"error": f"{type(e).__name__}: {e}"}, 500)
+            if tally is not None and isinstance(res, Response):
+                total = (time.monotonic() - t0) * 1000
+                res.headers["Server-Timing"] = timing.header(tally, total)
+                sid = getattr(req, "server_id", None)
+                if sid and method == "GET":
+                    timing.record(sid, getattr(req, "route", path), total, tally, res.status)
             await self.send(writer, req, res)
             if not isinstance(res, (SSE, Stream)):
                 log.debug("%s %s %s %.0fms", method, path, getattr(res, "status", "-"), (time.monotonic() - t0) * 1000)
@@ -231,6 +242,7 @@ class App:
             m = rx.fullmatch(req.path)
             if m and method == req.method:
                 req.params = m.groupdict()
+                req.route = self.patterns.get(rx, req.path)
                 if self.middleware:
                     r = await self.middleware(req, auth)
                     if r is not None:

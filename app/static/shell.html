@@ -58,6 +58,9 @@
           <thead><tr><th>Server</th><th>Address</th><th>Sign-In</th><th>fwknop</th><th>Status</th><th class="admin-only">Watch</th><th class="acts admin-only">Actions</th></tr></thead>
           <tbody id="srvBody"></tbody>
         </table>
+        <div class="rows admin-only ltrows">
+          <div><span><b>Show Load Times</b><small>A badge beside each server's clock shows how long the screen you opened took to load; hold the pointer on it for the slowest requests and how much of each was SSH. Every load is logged, so you can compare servers and days. Off by default.</small></span><span class="ltctl"><button class="btn sm" id="ltLog"><svg class="ico"><use href="#i-list"/></svg>View Log</button><button class="switch" role="switch" aria-checked="false" aria-label="Show load times" id="ltSw"></button></span></div>
+        </div>
       </div>
 
       <div class="panel admin-only" id="s-key">

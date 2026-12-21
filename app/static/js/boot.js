@@ -22,6 +22,7 @@ async function refreshBadges() {
   if (FRAMED) document.body.classList.add("framed");
   if (!SID) { (FRAMED ? window.top : window).location.href = "/"; return; }
   try { const me = await api("/api/auth/state"); if (me.role === "ro") document.body.classList.add("ro"); window.ME = me; } catch { /* sign-in sends to /login */ }
+  if (window.ME?.role === "admin") try { if ((await api("/api/app/settings")).load_times) { LT.on = true; $("#ltB").hidden = false; } } catch { /* stays off */ }
   addEventListener("storage", e => { if (e.key === "pp-theme" && e.newValue) document.documentElement.dataset.theme = e.newValue; });
   prepTables();
   const d = await refreshInfo();

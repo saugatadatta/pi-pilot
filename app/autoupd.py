@@ -356,7 +356,7 @@ def compose_busy():
     """A Compose deploy, redeploy, stop, start or delete is running on this server (or about to)."""
     import api_compose   # here, not at the top: api_compose imports this module
     sid = current().id
-    return bool(jobs.running("compose")) or any(k[0] == sid for k in api_compose._CLAIMED)
+    return bool(jobs.running("compose")) or bool(jobs.running("prune")) or any(k[0] == sid for k in api_compose._CLAIMED)
 
 
 def start_run(items, why, cfg):

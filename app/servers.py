@@ -18,6 +18,7 @@ import asyncssh
 
 import ctx
 import spa
+import timing
 import version
 from host import Host, HostError, KEY, q
 from jobs import DATA, Jobs, Store, appstore, app_jobs
@@ -465,7 +466,7 @@ async def remove_app_key(s):
 
 # ---------------- API ----------------
 def _settings():
-    d = {"watch_rate": 5, "open_rate": 1, "health_min": 3, "reconnect_min": 1, "reopen_tabs": True, "sched_clock": "server"}
+    d = {"watch_rate": 5, "open_rate": 1, "health_min": 3, "reconnect_min": 1, "reopen_tabs": True, "sched_clock": "server", "load_times": False}
     d.update(appstore.get("app_settings") or {})
     return d
 
@@ -596,11 +597,44 @@ def register(app):
                 if v not in SETTING_CHOICES[k]:
                     raise HTTPError(400, f"{k} can be {', '.join(str(x) for x in SETTING_CHOICES[k])}")
                 s[k] = v
-            elif k == "reopen_tabs":
+            elif k in ("reopen_tabs", "load_times"):
                 s[k] = bool(v)
             elif k == "sched_clock":
                 if v not in ("server", "pp"):
                     raise HTTPError(400, "sched_clock can be server or pp")
                 s[k] = v
         appstore.put("app_settings", s)
+        timing.set_enabled(_settings()["load_times"])
         return json_response(_settings())
+
+    @app.route("GET", "/api/app/loadtimes")
+    async def loadtimes(req):
+        if req.role != "admin":
+            raise HTTPError(403, "Only admins can see load times")
+        out = timing.summary(req.query.get("server") or None)
+        names = {sid: s.name for sid, s in registry.servers.items()}
+        out["names"] = names
+        return json_response(out)
+
+    @app.route("POST", "/api/app/loadtimes/screen")
+    async def loadtimes_screen(req):
+        if req.role != "admin" or not timing.ENABLED:
+            return json_response({"ok": False})
+        b = await req.json()
+        sid, screen = str(b.get("server") or ""), str(b.get("screen") or "")
+        if sid not in registry.servers or not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", screen):
+            raise HTTPError(400, "Unknown server or screen")
+        try:
+            ms, n = float(b.get("ms")), int(b.get("requests") or 0)
+        except (TypeError, ValueError):
+            raise HTTPError(400, "Bad time") from None
+        if 0 <= ms < 600000:
+            timing.record_screen(sid, screen, ms, max(0, min(n, 999)))
+        return json_response({"ok": True})
+
+    @app.route("POST", "/api/app/loadtimes/clear")
+    async def loadtimes_clear(req):
+        if req.role != "admin":
+            raise HTTPError(403, "Only admins can clear load times")
+        timing.clear()
+        return json_response({"ok": True})

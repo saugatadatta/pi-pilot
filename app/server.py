@@ -26,6 +26,7 @@ import mailer  # noqa: E402
 import notifier  # noqa: E402
 import alerts  # noqa: E402
 import templates  # noqa: E402
+import timing  # noqa: E402
 import servers  # noqa: E402
 from host import KEY  # noqa: E402
 from jobs import appstore  # noqa: E402
@@ -70,6 +71,7 @@ async def middleware(req, needs_auth):
         if getattr(req, "redact", None) is not None:
             req.redact = (s.cfg.get("host", ""),)   # its address, even when that's a name, never reaches Read Only
         ctx.CURRENT.set(s)
+        req.server_id = s.id
     return None
 
 
@@ -80,6 +82,8 @@ async def main():
     for mod in (auth_mod, servers, api_core, api_docker, api_compose, api_units, api_net, api_maint, api_extra, autoupd, mailer, notifier, alerts, templates):
         mod.register(app)
     servers.registry.load()
+    timing.load()
+    timing.set_enabled(servers._settings().get("load_times"))
     for s in servers.registry.servers.values():
         s.jobs.on_finish.append(api_extra.job_done)
     servers.ON_ADD.append(lambda s: s.jobs.on_finish.append(api_extra.job_done))

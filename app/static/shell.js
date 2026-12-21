@@ -523,6 +523,7 @@ const label = (k, v) => (CHOICES[k].find(([x]) => String(x) === String(v)) || [v
 function renderMonitoring() {
   $$("[data-set]").forEach(b => { b.innerHTML = esc(label(b.dataset.set, SETTINGS[b.dataset.set])) + ico("chev"); });
   $("#reopenSw").setAttribute("aria-checked", SETTINGS.reopen_tabs !== false);
+  $("#ltSw").setAttribute("aria-checked", !!SETTINGS.load_times);
 }
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-set], [data-sec-set]"); if (!b) return;
@@ -539,6 +540,57 @@ document.addEventListener("click", e => {
 $("#reopenSw").addEventListener("click", async () => {
   const on = $("#reopenSw").getAttribute("aria-checked") !== "true";
   try { SETTINGS = await api("/api/app/settings", { reopen_tabs: on }); renderMonitoring(); } catch (e) { toast(e.message, "bad"); }
+});
+$("#ltSw").addEventListener("click", async () => {
+  const on = $("#ltSw").getAttribute("aria-checked") !== "true";
+  try {
+    SETTINGS = await api("/api/app/settings", { load_times: on }); renderMonitoring();
+    $$("#stage iframe[data-pane]").forEach(f => { try { f.contentWindow.ltSet?.(SETTINGS.load_times); } catch { /* still loading */ } });
+    toast(on ? "Load times on: open a screen to see its badge" : "Load times off", "ok");
+  } catch (e) { toast(e.message, "bad"); }
+});
+// ---- load times log ----
+const LTL = { d: null, sid: "", kind: "screens" };
+const ltFmtMs = ms => ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + " s";
+const ltCls = ms => ms < 1500 ? "ok" : ms < 4000 ? "warn" : "bad";
+function ltlRender() {
+  const d = LTL.d, sids = Object.keys(d.servers);
+  if (!sids.includes(LTL.sid)) LTL.sid = sids[0] || "";
+  const g = d.servers[LTL.sid] || { screens: {}, requests: {} };
+  const tab = (k, v, label, c) => `<button data-ltl-${k}="${esc(v)}" class="${LTL[k] === v ? "on" : ""}">${esc(label)}${c != null ? `<span class="mlc">${c}</span>` : ""}</button>`;
+  $("#gBody .mlbar").innerHTML = `<div class="tabs">${sids.map(s => tab("sid", s, d.names[s] || s, null)).join("")}</div>
+    <div class="tabs">${tab("kind", "screens", "Screens", Object.keys(g.screens).length)}${tab("kind", "requests", "Requests", Object.keys(g.requests).length)}</div>`;
+  const cell = ms => `<td class="num"><span class="ltv ${ltCls(ms)}">${ltFmtMs(ms)}</span></td>`;
+  const title = k => k.charAt(0).toUpperCase() + k.slice(1);
+  let html = "";
+  if (LTL.kind === "screens") {
+    const rows = Object.entries(g.screens).sort((a, b) => b[1].median - a[1].median).map(([k, v]) =>
+      `<tr><td><b>${esc(title(k))}</b></td><td class="num">${v.n}</td>${cell(v.last)}${cell(v.median)}${cell(v.p90)}${cell(v.max)}<td class="when">${esc(fmtWhen(v.at))}</td></tr>`);
+    if (rows.length) html = `<table class="lttable"><thead><tr><th>Screen</th><th class="num">Loads</th><th class="num">Last</th><th class="num">Typical</th><th class="num">Slow (90%)</th><th class="num">Slowest</th><th>Last Opened</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+  } else {
+    const rows = Object.entries(g.requests).sort((a, b) => b[1].median - a[1].median).map(([k, v]) =>
+      `<tr><td class="mono">${esc(k.replace("/api/", ""))}${v.errors ? `<span class="lterr">${v.errors} failed</span>` : ""}</td><td class="num">${v.n}</td>${cell(v.median)}${cell(v.p90)}${cell(v.max)}
+        <td class="num">${ltFmtMs(v.ssh)}<small> · ${v.cmds}×</small></td><td class="num">${v.wait >= 50 ? `<span class="ltv warn">${ltFmtMs(v.wait)}</span>` : ltFmtMs(v.wait)}</td><td class="num">${v.connect >= 50 ? ltFmtMs(v.connect) : "–"}</td></tr>`);
+    if (rows.length) html = `<table class="lttable"><thead><tr><th>Request</th><th class="num">Count</th><th class="num">Typical</th><th class="num">Slow (90%)</th><th class="num">Slowest</th><th class="num" data-tip="Average time its commands ran on the server over SSH, and how many it runs">SSH</th><th class="num" data-tip="Average time spent waiting for a free SSH place, because this server's other places were busy">Waiting</th><th class="num" data-tip="Average time spent opening a new SSH connection">Connecting</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+  }
+  $("#gBody .mllist").innerHTML = html || `<p class="muted mlempty">${d.enabled ? "Nothing logged yet: open a few screens of a server." : "Load times are off. Switch on Show Load Times, then open a few screens."}</p>`;
+}
+$("#ltLog").addEventListener("click", async () => {
+  try { LTL.d = await api("/api/app/loadtimes"); } catch (err) { return toast(err.message, "bad"); }
+  const since = LTL.d.since ? fmtWhen(LTL.d.since) : "";
+  const done = gdlg({ title: "Load Times", ok: "Clear Log", cls: "btn", cancel: "Close", wide: true,
+    html: `<p>How long each screen took to load, per server${since ? `, since ${esc(since)}` : ""}. <b>Typical</b> is the middle value; <b>Slow</b> is what 1 load in 10 is slower than. Requests show where the time went: commands running over SSH, waiting for a free SSH place, or opening a connection.</p>
+      <div class="mlbar"></div><div class="mllist ltlist"></div>` });
+  $("#gDialog").classList.add("mailwide", "ltwide");
+  ltlRender();
+  if (await done) {
+    try { await api("/api/app/loadtimes/clear", {}); toast("Load times log cleared", "ok"); } catch (e) { toast(e.message, "bad"); }
+  }
+});
+$("#gBody").addEventListener("click", e => {
+  const s = e.target.closest("[data-ltl-sid]"), k = e.target.closest("[data-ltl-kind]");
+  if (s) LTL.sid = s.dataset.ltlSid; else if (k) LTL.kind = k.dataset.ltlKind; else return;
+  ltlRender();
 });
 $("#keyCopy").addEventListener("click", async () => { (await copyText($("#keyLine").textContent)) ? toast("Copied", "ok") : toast("Couldn't copy: select the line and press Ctrl+C", "bad"); });
 

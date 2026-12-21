@@ -14,6 +14,8 @@ import time
 
 import asyncssh
 
+import timing
+
 log = logging.getLogger("pipilot.host")
 
 DATA = os.environ.get("PIPILOT_DATA", "/data")
@@ -108,6 +110,7 @@ class Host:
                 if c.get("spa"):
                     import spa
                     await spa.knock(c)     # fwknop: one signed packet asks the server's firewall to let us in
+                t0 = time.monotonic()
                 slot.conn = await asyncio.wait_for(asyncssh.connect(
                     c["host"], port=int(c.get("port", 22)), username=c["user"], client_keys=[c["key"]],
                     known_hosts=c["known"], agent_path=None, keepalive_interval=15, keepalive_count_max=3), 20)
@@ -120,6 +123,7 @@ class Host:
                 except Exception:  # noqa: BLE001
                     pass
                 slot.sid = await self._session_id(slot.conn)
+                timing.add("connect", (time.monotonic() - t0) * 1000)
                 return slot.conn
             except Exception as e:  # noqa: BLE001
                 slot.conn = None
@@ -200,7 +204,12 @@ class Host:
     async def run(self, cmd, sudo=False, timeout=30, input=None, check=False, what=None):
         if sudo and self.cfg.get("user") != "root":   # signed in as root already: no sudo needed (it may not even be installed)
             cmd = "sudo -n sh -c " + q(cmd)
+        tally = timing.CUR.get()
+        c0, t0 = (tally["connect"] if tally else 0), time.monotonic()
         slot, conn = await self._acquire(wait=15)
+        if tally is not None:      # time spent waiting for a free SSH place, apart from opening a connection
+            tally["wait"] += max(0.0, (time.monotonic() - t0) * 1000 - (tally["connect"] - c0))
+        t0 = time.monotonic()
         try:
             try:
                 r = await asyncio.wait_for(conn.run(cmd, input=input, check=False), timeout)
@@ -217,6 +226,7 @@ class Host:
             raise HostError(str(e)) from e
         finally:
             self._release(slot)
+            timing.add("ssh", (time.monotonic() - t0) * 1000, count=True)
         if check:
             res.check(what or cmd.split()[0])
         return res

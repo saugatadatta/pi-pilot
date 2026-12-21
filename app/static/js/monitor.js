@@ -405,7 +405,11 @@ new ResizeObserver(() => { const h = $("#ctHead"); h.parentElement.style.setProp
 const CT = { list: [], sel: new Set(), focus: UI.ct || null, tab: "logs", follow: true, es: null, filter: "", timer: null, pull: null, inspect: {} };
 const POLICY = { "unless-stopped": "Unless Stopped", always: "Always", "on-failure": "On Failure", no: "Never" };
 async function loadCts() {
-  const d = await load(null, () => api("/api/containers")); if (!d) return;
+  // One at a time, so a slow server never gets a pile of them. Asked again while one runs (after Stop, say),
+  // it reads once more when that one ends, so the list always shows the result.
+  if (CT.loading) return CT.queued ||= CT.loading.then(() => { CT.queued = null; return loadCts(); });
+  CT.loading = load(null, () => api("/api/containers")).finally(() => { CT.loading = null; });
+  const d = await CT.loading; if (!d) return;
   CT.list = d.containers || [];
   if (!CT.focus || !CT.list.some(c => c.name === CT.focus)) CT.focus = CT.list[0]?.name || null;
   const run = CT.list.filter(c => c.state === "running").length;
@@ -592,7 +596,7 @@ async function startPull(names) {
     followJob(d.job, {
       info(x) { info = x; prog = x.progress || prog; render(); },
       progress(p) { prog = p; render(); },
-      done(x) { info = x; prog = x.progress || prog; CT.pull = null; $("#btnPull").disabled = false; render(); const f = x.result?.fresh || []; toast(x.state !== "ok" ? `Pull ${x.state}` : f.length ? `${f.length} newer image${f.length > 1 ? "s" : ""} downloaded` : "All images are up to date", x.state === "ok" ? "ok" : "bad"); loadUnused(); CT.upd = null; loadCts(); },
+      done(x) { info = x; prog = x.progress || prog; CT.pull = null; $("#btnPull").disabled = false; render(); const f = x.result?.fresh || []; toast(x.state !== "ok" ? `Pull ${x.state}` : f.length ? `${f.length} newer image${f.length > 1 ? "s" : ""} downloaded` : "All images are up to date", x.state === "ok" ? "ok" : "bad");  CT.upd = null; loadCts(); },
       lost() { CT.pull = null; $("#btnPull").disabled = false; },
     });
   } catch (e) { toast(e.message, "bad"); }
@@ -623,12 +627,32 @@ function renderPull(its, info) {
 }
 $("#btnPull").onclick = () => startPull();
 $("#btnUpd").onclick = () => loadImgUpd(true);
-async function loadUnused() { try { const u = await api("/api/images/unused"); $("#btnPrune").dataset.tip = `Remove Unused Images: ${u.total} images, ${u.active} in use · ${u.reclaimable} could be freed`; CT.unused = u; } catch { /* button stays */ } }
-$("#btnPrune").onclick = () => {
-  const u = CT.unused || {};
-  confirmDo("Remove Unused Images?", `<p>Deletes image versions no container uses${u.reclaimable ? `, freeing about <b>${esc(u.reclaimable.split(" ")[0])}</b>` : ""}. Images in use stay.</p><ul><li>An old version can be pulled again if needed.</li></ul>`, "Remove Images", "btn primary", async () => {
-    const d = await api("/api/images/prune", {}); toast(`Freed ${d.freed}`, "ok"); loadUnused();
-  });
+// The broom: scan first (with an animation: measuring can take a while on a slow disk), then either list what
+// would go and ask, or say everything is in use.
+$("#btnPrune").onclick = async () => {
+  if (CT.pull) return toast("Wait for the image download to finish first", "bad");
+  dlg({ title: "Remove Unused Images", ok: "", cancel: "Cancel",
+    html: `<div class="scanbox">${ico("broom", "ico scanico")}<b>Scanning images…</b><small>Looking for images no container uses, and how much space they take.</small><div class="scanbar"><i></i></div></div>` });
+  let u;
+  try { u = await api("/api/images/unused"); }
+  catch (e) { dlgUpdate({ html: `<div class="scanbox">${ico("alert", "ico scanico bad")}<b>Couldn't scan the images</b><small>${esc(e.message)}</small></div>`, cancel: "Close" }); return; }
+  const n = u.images.length;
+  if (!n) {
+    dlgUpdate({ cancel: "Close", html: `<div class="scanbox">${ico("check", "ico scanico ok")}<b>All images are in use</b><small>${u.total} image${u.total === 1 ? "" : "s"}, each used by a container. Nothing to clean up.</small></div>` });
+    return;
+  }
+  const rows = u.images.map(i => `<div class="unrow"><span><b>${esc(i.names.length ? i.names.join(", ") : "Untagged")}</b><code>${esc(i.id)}</code></span><span class="unage">${esc(i.age || "")}</span><span class="unsize">${esc(i.size)}</span></div>`).join("");
+  dlgUpdate({ ok: `Remove ${n} Image${n === 1 ? "" : "s"}`, cls: "btn danger", cancel: "Cancel",
+    html: `<div class="unhead"><div><b>${n}</b><small>Unused Image${n === 1 ? "" : "s"}</small></div><div><b>${esc(u.free)}</b><small>${u.exact ? "Can Be Recovered" : "Up To This Recovered"}</small></div><div><b>${u.in_use}</b><small>In Use, Kept</small></div></div>
+      <div class="unlist">${rows}</div>
+      <p class="muted small">No container uses these, running or stopped. An old version can be downloaded again if needed. Removal runs in the background, one image at a time.</p>
+      ${u.busy ? `<p class="bad small">An update, download or deployment is running on this server: wait for it to finish first.</p>` : ""}`,
+    run: async () => {
+      const d = await api("/api/images/prune", {});
+      jobBox($("#pull"), d.job, { title: "Remove Unused Images", keep: 10,
+        pct: p => p.total ? (p.done / p.total) * 100 : null, status: p => p.stage || "",
+        onDone: x => toast(x.state === "ok" ? `${x.result?.removed ?? 0} removed, ${x.result?.freed || "0 B"} freed` : `Remove images ${x.state}`, x.state === "ok" ? "ok" : "bad") });
+    } });
 };
 onLive(() => { if (current === "containers" && !menu.classList.contains("on") && CT.list.length) { const scroll = $("#ctBody").closest(".panel")?.scrollTop; renderCtsLiveCells(); void scroll; } });
 // Only the live numbers change each second; rebuilding the whole table would reset checkboxes and hover.
@@ -640,8 +664,12 @@ function renderCtsLiveCells() {
   });
 }
 VIEWS.containers = {
-  enter() { loadCts(); loadUnused(); clearInterval(CT.timer); CT.timer = setInterval(loadCts, 10000); },
-  leave() { clearInterval(CT.timer); CT.es?.close(); CT.es = null; CT.shown = null; },
+  enter() {
+    clearTimeout(CT.timer);
+    const tick = async () => { await loadCts(); if (current === "containers") CT.timer = setTimeout(tick, 10000); };
+    tick();
+  },
+  leave() { clearTimeout(CT.timer); CT.es?.close(); CT.es = null; CT.shown = null; },
 };
 
 // ===================== services =====================

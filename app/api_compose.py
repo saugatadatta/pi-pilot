@@ -155,6 +155,8 @@ def _busy(name):
     if jobs.running("autoupdate"):
         # an update recreating containers at the same time could bring back what this removes, or undo what it deploys
         raise HTTPError(409, "Automatic Update is running on this server. Wait for it to finish, then try again.")
+    if jobs.running("prune"):
+        raise HTTPError(409, "Unused images are being removed on this server. Wait for it to finish, then try again.")
 
 
 class _claim:

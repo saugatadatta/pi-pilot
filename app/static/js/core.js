@@ -77,9 +77,11 @@ async function api(path, body, method, retried) {
   const opt = { method: method || (body === undefined ? "GET" : "POST"), credentials: "same-origin", headers: { "X-PiPilot": "1" } };
   if (opt.method !== "GET") { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body ?? {}); }
   let r;
-  try { r = await fetch(sUrl(path), opt); } catch (e) { throw new Error("Can't reach Pi Pilot. Check the network."); }
+  const lt = opt.method === "GET" && ltTrack(path);
+  try { r = await fetch(sUrl(path), opt); } catch (e) { if (lt) ltDone(lt, null); throw new Error("Can't reach Pi Pilot. Check the network."); }
   let data = null;
   const txt = await r.text();
+  if (lt) ltDone(lt, r);
   try { data = txt ? JSON.parse(txt) : {}; } catch { data = { error: gateErr(r.status) }; }
   if (r.status === 401) {
     // the riskiest changes ask for a fresh code from the authenticator app, then go ahead
@@ -89,6 +91,61 @@ async function api(path, body, method, retried) {
   if (!r.ok) { const e = new Error(data.error || `Request failed (${r.status})`); e.status = r.status; throw e; }
   return data;
 }
+// Load times (App Settings > Servers > Show Load Times, admins only): how long a screen took to load, timed from
+// opening it until the requests it started have all answered. Each answer carries the server's own breakdown
+// (Server-Timing): time its SSH commands ran, time spent waiting for a free SSH place, and connecting.
+// Only requests started in the screen's first moment count (its first load), not the refreshes it repeats later.
+const LT = { on: false, screen: "", t0: 0, open: 0, pending: 0, reqs: [], timer: 0, cap: 0, n: 0 };
+function ltBegin(screen) {
+  if (!LT.on) return;
+  clearTimeout(LT.timer); clearTimeout(LT.cap);
+  Object.assign(LT, { screen, t0: performance.now(), open: performance.now() + 400, pending: 0, reqs: [], n: LT.n + 1 });
+  const b = $("#ltB"); b.className = "ltb busy"; $("#ltT").textContent = "…"; b.dataset.tip = "Loading " + (TITLES[screen] || screen) + "…";
+  LT.timer = setTimeout(ltFinish, 700);                 // nothing asked for in that moment: it showed what it had
+  LT.cap = setTimeout(() => ltFinish(true), 60000);      // never left spinning by a request that doesn't come back
+}
+function ltTrack(path) {
+  if (!LT.on || !LT.screen || path.startsWith("/api/app/") || path.startsWith("/api/auth/")) return null;
+  const now = performance.now();
+  if (now > LT.open) return null;       // a refresh or a later follow-up, not part of opening the screen
+  LT.pending++; clearTimeout(LT.timer);
+  return { path: path.split("?")[0], t: now, n: LT.n };
+}
+function ltDone(h, r) {
+  if (h.n !== LT.n || !LT.screen) return;   // another screen opened since, or this one already finished
+  const st = {};
+  for (const part of (r?.headers.get("Server-Timing") || "").split(",")) {
+    const m = part.trim().match(/^(\w+);dur=([\d.]+)/); if (m) st[m[1]] = +m[2];
+  }
+  LT.reqs.push({ path: h.path, ms: performance.now() - h.t, end: performance.now(), status: r ? r.status : 0, ...st });
+  if (--LT.pending <= 0) { LT.pending = 0; clearTimeout(LT.timer); LT.timer = setTimeout(ltFinish, 150); }
+}
+function ltFmt(ms) { return ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + " s"; }
+function ltFinish(capped) {
+  if (!LT.screen) return;
+  clearTimeout(LT.timer); clearTimeout(LT.cap);
+  const b = $("#ltB"), name = TITLES[LT.screen] || LT.screen;
+  if (!LT.reqs.length && !LT.pending) {
+    b.className = "ltb ok"; $("#ltT").textContent = "Instant"; b.dataset.tip = `${name}: shown from what was already here, nothing to fetch`;
+    LT.screen = ""; return;
+  }
+  const end = capped ? performance.now() : Math.max(...LT.reqs.map(x => x.end));
+  const total = end - LT.t0, failed = LT.reqs.filter(x => x.status === 0 || x.status >= 400).length;
+  b.className = "ltb " + (capped || total >= 4000 ? "bad" : total >= 1500 ? "warn" : "ok");
+  $("#ltT").textContent = (capped ? "> " : "") + ltFmt(total);
+  const lines = [...LT.reqs].sort((a, c) => c.ms - a.ms).slice(0, 5).map(x => {
+    const queued = x.total != null ? Math.max(0, x.ms - x.total) : 0;
+    const bits = [x.ssh != null ? `SSH ${ltFmt(x.ssh)}${x.cmds > 1 ? ` (${x.cmds} commands)` : ""}` : "", x.wait >= 50 ? "waiting for SSH " + ltFmt(x.wait) : "",
+      x.connect >= 50 ? "connecting " + ltFmt(x.connect) : "", queued >= 300 ? "queued in browser " + ltFmt(queued) : "", x.status >= 400 || x.status === 0 ? "failed" : ""].filter(Boolean);
+    return `• ${x.path.replace("/api/", "")}: ${ltFmt(x.ms)}${bits.length ? " · " + bits.join(", ") : ""}`;
+  });
+  b.dataset.tip = `${name} loaded in ${capped ? "over " : ""}${ltFmt(total)}: ${LT.reqs.length} request${LT.reqs.length === 1 ? "" : "s"}` +
+    `${LT.pending ? `, ${LT.pending} still running` : ""}${failed ? `, ${failed} failed` : ""}.\n` + lines.join("\n");
+  api("/api/app/loadtimes/screen", { server: SID, screen: LT.screen, ms: Math.round(total), requests: LT.reqs.length }).catch(() => {});
+  LT.screen = "";
+}
+// Called at start and by App Settings when the switch changes.
+window.ltSet = on => { LT.on = !!on; $("#ltB").hidden = !LT.on; if (LT.on && current) go(current, { reload: true }); };
 // A fresh code before a risky change. Its own small dialog, so it can sit over another one.
 function askCode() {
   let el = document.getElementById("codeScrim");
@@ -271,6 +328,15 @@ $("#dOk").onclick = async () => {
 $("#scrim").addEventListener("pointerdown", e => { if (e.target.id === "scrim" && !dlgRun) dlgClose(false); });
 $("#dBody").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches("input:not([type=checkbox])") && !$("#dOk").disabled) $("#dOk").click(); });
 const confirmDo = (title, html, ok, cls, run) => dlg({ title, html, ok, cls: cls || "btn primary", run });
+// Change the open dialog in place (after a scan, say); false when it was closed meanwhile.
+function dlgUpdate({ html, ok, cls = "btn primary", cancel, run = null }) {
+  if (!dlgResolve) return false;
+  if (html != null) $("#dBody").innerHTML = html + `<p class="derr bad" hidden></p>`;
+  $("#dOk").textContent = ok || ""; $("#dOk").className = cls; $("#dOk").hidden = !ok; $("#dOk").disabled = false;
+  if (cancel) $("#dCancel").textContent = cancel;
+  dlgRun = run;
+  return true;
+}
 
 // ===================== navigation =====================
 const NAV = [
@@ -306,7 +372,7 @@ function go(id, opts = {}) {
   remember("view", id);
   document.body.classList.remove("navopen");
   closeMenu();
-  if (first || opts.reload) VIEWS[id]?.enter?.();
+  if (first || opts.reload) { ltBegin(id); VIEWS[id]?.enter?.(); }
 }
 function needsMissing(el) { const n = el?.dataset.needs; return n && !HAS[n]; }
 // Called by the band above when this server's tab is put in front (true) or behind another one (false).

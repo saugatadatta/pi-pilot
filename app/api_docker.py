@@ -18,13 +18,63 @@ SECRET_RX = re.compile(r"(pass|secret|token|key|auth|credential|cookie|pwd|serve
 
 
 async def inspect_all():
-    r = await host.run("ids=$(docker ps -aq); [ -n \"$ids\" ] && docker inspect $ids || echo '[]'", timeout=25)
+    r = await host.run("ids=$(docker ps -aq); [ -n \"$ids\" ] && docker inspect $ids || echo '[]'", timeout=40,
+                       what="Reading the containers")
     if not r.ok:
         raise HTTPError(502, "Docker isn't answering: " + (r.err or r.out).strip()[:200])
     try:
         return json.loads(r.out or "[]")
     except ValueError as e:
         raise HTTPError(502, "Couldn't read docker inspect") from e
+
+
+# Only what the container list shows, as one JSON line per container: about a tenth of `docker inspect`, which
+# matters on a slow link (the list refreshes every 10 s). Environment values never leave the server: just how
+# many there are, and Watchtower's schedule.
+SLIM_FMT = (
+    '{"Id":{{json .Id}},"Name":{{json .Name}},"Image":{{json .Image}},"Created":{{json .Created}},"RestartCount":{{.RestartCount}},'
+    '"State":{"Status":{{json .State.Status}},"StartedAt":{{json .State.StartedAt}},"FinishedAt":{{json .State.FinishedAt}},'
+    '"ExitCode":{{.State.ExitCode}},"Health":{{with index .State "Health"}}{"Status":{{json .Status}}}{{else}}null{{end}}},'
+    '"Config":{"Image":{{json .Config.Image}},"Cmd":{{json .Config.Cmd}},"EnvN":{{len .Config.Env}},'
+    '"Wt":[{{range .Config.Env}}{{if eq (printf "%.20s" .) "WATCHTOWER_SCHEDULE="}}{{json .}},{{end}}{{end}}""],'
+    '"Labels":{"com.docker.compose.project":{{json (index .Config.Labels "com.docker.compose.project")}},'
+    '"com.docker.compose.service":{{json (index .Config.Labels "com.docker.compose.service")}},'
+    '"com.docker.compose.project.working_dir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},'
+    '"io.pi-pilot.stack":{{json (index .Config.Labels "io.pi-pilot.stack")}}}},'
+    '"HostConfig":{"RestartPolicy":{{json .HostConfig.RestartPolicy}},"NetworkMode":{{json .HostConfig.NetworkMode}},'
+    '"Memory":{{.HostConfig.Memory}},"NanoCpus":{{.HostConfig.NanoCpus}},"LogConfig":{{json .HostConfig.LogConfig}}},'
+    '"NetworkSettings":{"Ports":{{json .NetworkSettings.Ports}},"Networks":{ {{range $k, $v := .NetworkSettings.Networks}}'
+    '{{json $k}}:{"IPAddress":{{json $v.IPAddress}}},{{end}}"":{}}},"MountsN":{{len .Mounts}}}')
+
+
+def _from_slim(d):
+    """Shape one slim line like `docker inspect` output, so summarize() reads both."""
+    cfg = d["Config"]
+    wt = [e for e in cfg.pop("Wt", []) if e]
+    cfg["Env"] = wt + ["-"] * max(0, cfg.pop("EnvN", 0) - len(wt))
+    cfg["Labels"] = {k: v for k, v in (cfg.get("Labels") or {}).items() if v}
+    nets = d["NetworkSettings"].get("Networks") or {}
+    nets.pop("", None)
+    d["Mounts"] = [None] * d.pop("MountsN", 0)
+    return d
+
+
+async def list_containers():
+    """The Docker version and every container, slimmed, in one SSH command."""
+    r = await host.run("docker version --format '{{.Server.Version}}' 2>/dev/null; echo ---; "
+                       f"ids=$(docker ps -aq); [ -z \"$ids\" ] || docker inspect -f {q(SLIM_FMT)} $ids", timeout=40,
+                       what="Reading the container list")
+    ver, _, out = r.out.partition("---\n")
+    if not r.ok and not out.strip():
+        raise HTTPError(502, "Docker isn't answering: " + (r.err or r.out).strip()[:200])
+    data = []
+    for ln in out.splitlines():
+        if ln.strip():
+            try:
+                data.append(_from_slim(json.loads(ln)))
+            except (ValueError, KeyError) as e:
+                raise HTTPError(502, "Couldn't read the container list") from e
+    return ver.strip(), data
 
 
 def summarize(c):
@@ -164,21 +214,107 @@ async def pull_one(job, it, items):
     job.set(items=items)
 
 
+_UNITS = {"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12, "kB": 1e3}
+
+
+def _bytes(s):
+    m = re.match(r"\s*([\d.]+)\s*([kKMGT]?B)", s or "")
+    return float(m.group(1)) * _UNITS.get(m.group(2), _UNITS.get(m.group(2).upper(), 1)) if m else 0.0
+
+
+def _human(n):
+    for u in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1000 or u == "TB":
+            return f"{n:.0f} {u}" if u == "B" else f"{n:.1f} {u}"
+        n /= 1000
+    return f"{n:.1f} TB"
+
+
+async def _disk_free():
+    """Free bytes on the disk holding Docker's data: instant, unlike `docker system df`."""
+    r = await host.run("df -PB1 \"$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)\" | awk 'NR==2{print $4}'",
+                       timeout=20, what="Reading free space")
+    try:
+        return float(r.out.strip())
+    except ValueError:
+        return None
+
+
+async def unused_images(measure=False):
+    """Images no container uses, running or stopped: {id: {refs, size, age}}, and how many images there are.
+    With measure, also Docker's own figure for the space removing them gives back (shared layers counted once);
+    that part can take many seconds on a slow disk."""
+    # capped: on a slow disk `docker system df` can take a minute; without it the sizes are added up instead
+    df = "; echo ---; timeout 20 docker system df --format '{{json .}}' 2>/dev/null" if measure else ""
+    r = await host.run("docker ps -aq | xargs -r docker inspect -f '{{.Image}}'; echo ---; "
+                       "docker images --no-trunc --format '{{.ID}}\t{{.Repository}}:{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}'" + df,
+                       timeout=90, what="Scanning images")
+    parts = r.out.split("---\n")
+    if len(parts) < 2:
+        raise HTTPError(502, "Docker isn't answering: " + (r.err or r.out).strip()[:200])
+    used, ids, todo = set(parts[0].split()), set(), {}
+    for ln in parts[1].strip().splitlines():
+        iid, ref, size, age = (ln.split("\t") + ["", "", "", ""])[:4]
+        if not iid:
+            continue
+        ids.add(iid)
+        if iid not in used:
+            t = todo.setdefault(iid, {"refs": [], "size": size, "age": age})
+            if ref and "<none>" not in ref:
+                t["refs"].append(ref)
+    reclaim = None
+    for ln in (parts[2] if len(parts) > 2 else "").splitlines():
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if d.get("Type") == "Images":
+            reclaim = d.get("Reclaimable")
+    return todo, len(ids), reclaim
+
+
+async def prune_images(job):
+    """Delete every image no container uses (running or stopped), one at a time, so the page shows progress."""
+    job.set(stage="Finding unused images", done=0, total=0)
+    todo, _, _ = await unused_images()
+    if not todo:
+        job.log("Nothing to remove: every image is used by a container.")
+        job.set(stage="Nothing to remove", done=0, total=0)
+        return {"removed": 0, "failed": 0, "freed": "0 B"}
+    before = await _disk_free()
+    n, removed, failed = len(todo), 0, 0
+    job.log(f"{n} unused image{'s' if n != 1 else ''} to remove.")
+    for i, (iid, t) in enumerate(todo.items(), 1):
+        name = ", ".join(t["refs"]) or f"untagged {iid.split(':')[-1][:12]}"
+        job.set(stage=f"Removing {i} of {n}: {name}", done=i - 1, total=n)
+        t0 = time.monotonic()
+        # by name when it has names (an image with two names can't be removed by its ID without forcing), else by ID
+        targets = " ".join(q(x) for x in t["refs"]) or q(iid)
+        rr = await host.run(f"docker rmi {targets} 2>&1", timeout=900, what=f"Removing {name}")
+        took = time.monotonic() - t0
+        if rr.ok:
+            removed += 1
+            job.log(f"Removed {name} ({t['size']}) in {took:.0f} s" if took >= 2 else f"Removed {name} ({t['size']})")
+        else:
+            failed += 1
+            job.log(f"Kept {name}: {(rr.out or rr.err).strip().splitlines()[-1][:200] if (rr.out or rr.err).strip() else 'docker said no'}")
+    job.set(stage="Tidying up", done=n, total=n)
+    await host.run("docker image prune -f >/dev/null 2>&1", timeout=300)
+    after = await _disk_free()
+    freed = max(0.0, after - before) if before is not None and after is not None else 0.0
+    summary = f"Removed {removed} of {n} image{'s' if n != 1 else ''}, freed {_human(freed)}" + (f"; {failed} kept" if failed else "")
+    job.log(summary)
+    job.set(stage=summary, done=n, total=n)
+    return {"removed": removed, "failed": failed, "freed": _human(freed)}
+
+
 def register(app):
     @app.route("GET", "/api/containers")
     async def containers(req):
-        data = await inspect_all()
-        r = await host.run("docker version --format '{{.Server.Version}}'; docker images -q | sort -u | wc -l; "
-                           "docker system df --format '{{json .}}'", timeout=20)
-        lines = r.out.splitlines()
-        df = []
-        for ln in lines[2:]:
-            try:
-                df.append(json.loads(ln))
-            except ValueError:
-                pass
-        return json_response({"version": lines[0] if lines else "", "images": int(lines[1]) if len(lines) > 1 and lines[1].strip().isdigit() else 0,
-                              "df": df, "containers": [summarize(c) for c in data]})
+        # One command: the Docker version and every container. `docker system df` used to run here too; it adds
+        # seconds on a slow disk or link and nothing showed it.
+        ver, data = await list_containers()
+        return json_response({"version": ver, "containers": [summarize(c) for c in data]})
 
     @app.route("GET", "/api/containers/{name}/inspect")
     async def inspect(req):
@@ -239,6 +375,8 @@ def register(app):
                 raise HTTPError(400, (r.err or r.out).strip())
             return json_response({"ok": True})
         if act_ == "recreate":
+            if jobs.running("prune"):
+                raise HTTPError(409, "Unused images are being removed on this server. Wait for it to finish, then try again.")
             job = jobs.start("recreate", f"Recreate {name}", lambda j: recreate(j, name), unique=False)
             return json_response({"job": job.id})
         if act_ == "policy":
@@ -321,6 +459,8 @@ def register(app):
                 next(i for i in images if i["image"] == c["image"])["names"].append(c["name"])
         if not images:
             raise HTTPError(400, "Nothing to pull")
+        if jobs.running("prune"):
+            raise HTTPError(409, "Unused images are being removed on this server. Wait for it to finish, then try again.")
         job = jobs.start("pull", "Pull latest images", lambda j: do_pull(j, images), meta={"images": images})
         return json_response({"job": job.id})
 
@@ -379,18 +519,26 @@ def register(app):
 
     @app.route("GET", "/api/images/unused")
     async def unused(req):
-        r = await host.run("docker system df --format '{{json .}}'", timeout=20, check=True)
-        for ln in r.out.splitlines():
-            d = json.loads(ln)
-            if d.get("Type") == "Images":
-                return json_response({"reclaimable": d.get("Reclaimable"), "size": d.get("Size"), "total": d.get("TotalCount"), "active": d.get("Active")})
-        return json_response({})
+        """The broom's scan: which images no container uses, and how much space removing them gives back."""
+        todo, total, reclaim = await unused_images(measure=True)
+        imgs = [{"id": iid.split(":")[-1][:12], "names": t["refs"], "b": _bytes(t["size"]), "age": t["age"]} for iid, t in todo.items()]
+        imgs.sort(key=lambda x: -x["b"])
+        sizes = sum(x["b"] for x in imgs)
+        for x in imgs:
+            x["size"] = _human(x.pop("b"))
+        # Docker's figure counts layers shared with images in use only once; without it, the sizes added up (at most)
+        free = _human(_bytes(reclaim)) if reclaim else (_human(sizes) if imgs else "0 B")
+        return json_response({"images": imgs, "total": total, "in_use": total - len(imgs), "free": free, "exact": bool(reclaim),
+                              "busy": bool(any(jobs.running(k) for k in ("autoupdate", "compose", "pull", "recreate", "prune")))})
 
     @app.route("POST", "/api/images/prune")
     async def prune(req):
-        r = await host.run("docker image prune -a -f", timeout=300, check=True, what="Remove images")
-        m = re.search(r"Total reclaimed space:\s*(.+)", r.out)
-        return json_response({"ok": True, "freed": m.group(1).strip() if m else "0B", "out": r.out[-2000:]})
+        # A background job, one image at a time with progress: on a slow disk a big image takes minutes to delete.
+        # a download or recreate in progress has images no container uses yet: removing them would undo it
+        if any(jobs.running(k) for k in ("autoupdate", "compose", "pull", "recreate")):
+            raise HTTPError(409, "An update, download or deployment is running on this server. Wait for it to finish, then try again.")
+        job = jobs.start("prune", "Remove Unused Images", prune_images)
+        return json_response({"job": job.id})
 
     # ---------------- networks ----------------
     @app.route("GET", "/api/docker/networks")

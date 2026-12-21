@@ -159,6 +159,11 @@ sudo bash fwknop-server-setup.sh --clear-ip    # knock only: remove the trusted 
 Notifications (the bell) collect warnings such as under-voltage, high temperature, a container that keeps restarting,
 or a failed service. Everything that changes a server asks for confirmation first.
 
+**Load times** (App Settings → Servers → Show Load Times, off by default): a badge beside each screen's title shows
+how long it took to load and, on hover, how much of that was SSH, waiting for a free SSH place or connecting. Every
+load is kept in a log (View Log) to compare servers and days. Responses also carry a standard `Server-Timing` header
+while it is on.
+
 ## Security
 
 - Admins sign in with a password **and** an authenticator code; an account made admin without one is signed out until

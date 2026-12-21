@@ -539,6 +539,19 @@ body.ro #s-servers, body.ro #s-key, body.ro #s-watch, body.ro #s-users, body.ro 
 }
 .mailrows #mSec { width: 440px; max-width: 100%; } .mailrows #mSec button { flex: 1; }
 #gDialog.mailwide { width: min(720px, calc(100vw - 24px)); }
+#gDialog.ltwide { width: min(900px, calc(100vw - 24px)); }
+.ltrows { border-top: 1px solid var(--rowline); }
+.ltctl { display: flex; align-items: center; gap: 12px; flex: none; }
+.ltlist { overflow-x: auto; }
+.lttable { width: 100%; border-collapse: collapse; font-size: 13px; }
+.lttable th { text-align: left; font: 650 11.5px/1.2 var(--display); color: var(--muted); padding: 9px 10px; border-bottom: 1px solid var(--border); background: var(--sunken); position: sticky; top: 0; white-space: nowrap; }
+.lttable td { padding: 8px 10px; border-bottom: 1px solid var(--rowline); white-space: nowrap; }
+.lttable tr:last-child td { border-bottom: 0; }
+.lttable .num { text-align: right; font-variant-numeric: tabular-nums; }
+.lttable td.mono { font: 12px/1.4 var(--mono); }
+.lttable td small, .lttable td.when { color: var(--muted); }
+.ltv { font-weight: 600; } .ltv.ok { color: var(--ok); } .ltv.warn { color: var(--warn); } .ltv.bad { color: var(--bad); }
+.lterr { font: 600 11px/1 var(--display); color: var(--bad); background: var(--bad-soft); padding: 2px 5px; margin-left: 6px; }
 
 /* ----- About ----- */
 .about-head { display: flex; align-items: center; gap: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--rowline); }
