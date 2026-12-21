@@ -145,6 +145,9 @@ def _sha(s):
     return hashlib.sha256(s.encode()).hexdigest()
 
 
+DUMMY_SALT = secrets.token_hex(16)
+
+
 def _pbkdf(password, salt_hex=None, it=ITER):
     salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
     return salt.hex(), hashlib.pbkdf2_hmac("sha256", password.encode(), salt, it).hex(), it
@@ -378,6 +381,8 @@ class Auth:
         ip = req.client_ip
         self._limit(name, ip)
         u = self.users.get(name)
+        if not u or not u.get("hash"):
+            _pbkdf(password, DUMMY_SALT)    # same work as a real check, so the time taken never tells which names exist
         ok = _pw_ok(u, password)
         used_otp = False
         if not ok and u and u.get("otp") and u["otp"]["exp"] > time.time() and _pw_ok(u["otp"], password):

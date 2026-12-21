@@ -177,6 +177,12 @@ or a failed service. Everything that changes a server asks for confirmation firs
   that may hold secrets (Pi Pilot's data, saved compose files and `.env`) are created readable by their owner only.
 - Behind https (for example a Cloudflare Tunnel), the sign-in cookie is marked `Secure`, so the browser never sends it
   over plain http.
+- Wrong sign-ins are counted per visitor address. Behind Cloudflare's tunnel or a proxy on the same machine, every
+  visitor arrives from `127.0.0.1`, so Pi Pilot takes the visitor's address from the proxy (`CF-Connecting-IP`, else the
+  last `X-Forwarded-For`) and someone guessing passwords can't lock you out too. It trusts these only from the same
+  machine; a proxy elsewhere is added with `PIPILOT_TRUSTED_PROXIES=10.0.0.5` (comma separated).
+- If you only open Pi Pilot through a tunnel that runs on the same machine (host network), set
+  `PIPILOT_BIND=127.0.0.1` so the sign-in page isn't reachable from the rest of your network at all.
 - Keep the page on your home network, or behind a tunnel with its own sign-in. Run it as `-Lan` only on networks you
   trust.
 

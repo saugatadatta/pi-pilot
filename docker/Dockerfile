@@ -16,7 +16,11 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY requirements.txt .
+# pip isn't needed once the three libraries are in, and its own bundled copies of urllib3, msgpack and setuptools
+# only show up as old in image scans: it goes, with the bundled copy Python keeps to reinstall it
 RUN pip install --no-cache-dir -r requirements.txt \
+ && pip uninstall -y pip \
+ && rm -rf /usr/local/lib/python3*/ensurepip \
  && useradd --system --uid 10001 --home-dir /app --no-create-home --shell /usr/sbin/nologin pipilot \
  && mkdir -p /data \
  && chown pipilot:pipilot /data \

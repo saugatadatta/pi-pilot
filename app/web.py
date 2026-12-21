@@ -1,6 +1,7 @@
 """A small asyncio HTTP/1.1 server: JSON API, static files, Server-Sent Events
 and streamed downloads. Standard library only."""
 import asyncio
+import ipaddress
 import json
 import logging
 import mimetypes
@@ -20,9 +21,22 @@ SEC_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
                                "img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
     # no-transform: proxies such as Cloudflare must not add their own scripts (the CSP above would block them anyway)
     "Cache-Control": "no-store, no-transform",
 }
+# a proxy on these addresses (Cloudflare's tunnel, a reverse proxy on the same machine) passes on the visitor's own
+# address; nobody else can set it. More with PIPILOT_TRUSTED_PROXIES=10.0.0.5,172.17.0.1 (comma separated).
+TRUSTED_PROXIES = {x.strip() for x in os.environ.get("PIPILOT_TRUSTED_PROXIES", "").split(",") if x.strip()}
+
+
+def _ip(v):
+    try:
+        return str(ipaddress.ip_address(v.strip()))
+    except ValueError:
+        return ""
 def is_https(req):
     """True when the browser reached Pi Pilot over https: a proxy in front says so (X-Forwarded-Proto, Forwarded,
     Cloudflare's CF-Visitor). A browser that fakes it only stops its own cookie from working over http."""
@@ -72,7 +86,23 @@ class Request:
 
     @property
     def client_ip(self):
-        return self.peer[0] if self.peer else ""
+        """The visitor's address. Behind Cloudflare's tunnel or a proxy on this machine every visitor arrives from
+        127.0.0.1, so sign-in lockouts would hit everyone at once: there the proxy's word for the visitor is used."""
+        peer = self.peer[0] if self.peer else ""
+        try:
+            local = ipaddress.ip_address(peer.split("%")[0]).is_loopback
+        except ValueError:
+            local = False
+        if local or peer in TRUSTED_PROXIES:
+            cf = _ip(self.headers.get("cf-connecting-ip", ""))
+            if cf:
+                return cf
+            xf = self.headers.get("x-forwarded-for", "")
+            if xf:
+                last = _ip(xf.split(",")[-1])   # the address the nearest proxy saw
+                if last:
+                    return last
+        return peer
 
     async def body(self, limit=MAX_BODY):
         if self._body is None:

@@ -16,6 +16,7 @@ services:
     network_mode: host
     environment:
       TZ: UTC                         # your time zone, e.g. Europe/Berlin, for times in logs
+      # PIPILOT_BIND: 127.0.0.1       # only open through a tunnel on this host (e.g. Cloudflare): keeps the page off your network
     volumes:
       - pi-pilot-data:/data           # its own SSH key, users, sessions, servers and their settings and history (back it up)
     stop_grace_period: 20s

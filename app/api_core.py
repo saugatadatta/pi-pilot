@@ -257,9 +257,15 @@ def register(app):
         return SSE(live.follow(rate))
 
     # ---------------- processes ----------------
+    def _pid(req):
+        p = req.params["pid"]
+        if not p.isdigit() or not 0 < int(p) < 2 ** 22:
+            raise HTTPError(400, "That isn't a process number")
+        return int(p)
+
     @app.route("GET", "/api/procs/{pid}")
     async def proc_detail(req):
-        pid = int(req.params["pid"])
+        pid = _pid(req)
         r = await host.run(f"ps -o ppid=,lstart=,args= -p {pid}; echo ---; "
                            f"sudo -n ls /proc/{pid}/fd 2>/dev/null | wc -l; echo ---; "
                            f"sudo -n ss -tulnpH 2>/dev/null | grep -F 'pid={pid},' | awk '{{print $1\" \"$5}}'", timeout=15)
@@ -276,7 +282,7 @@ def register(app):
 
     @app.route("POST", "/api/procs/{pid}/signal")
     async def proc_signal(req):
-        pid = int(req.params["pid"])
+        pid = _pid(req)
         b = await req.json()
         sig = {"TERM": "TERM", "KILL": "KILL"}.get(str(b.get("sig", "TERM")).upper())
         if not sig:
@@ -289,9 +295,12 @@ def register(app):
 
     @app.route("POST", "/api/procs/{pid}/nice")
     async def proc_nice(req):
-        pid = int(req.params["pid"])
+        pid = _pid(req)
         b = await req.json()
-        nice = int(b.get("nice", 0))
+        try:
+            nice = int(b.get("nice", 0))
+        except (TypeError, ValueError):
+            raise HTTPError(400, "Priority must be a whole number") from None
         if nice < -10 or nice > 19:
             raise HTTPError(400, "Priority must be between -10 and 19")
         p = guard_pid(pid)
