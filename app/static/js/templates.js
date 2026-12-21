@@ -90,8 +90,8 @@ function tplOpen(id) {
       ? "Pi Pilot fetches this stack's compose file from GitHub; its settings go in the Environment tab. Read it in the Compose window before deploying."
       : `App data goes in <b class="mono" id="tplRoot">${esc(root)}/…</b>, one folder per path the app keeps. Shared system paths the template asks for, like the Docker socket, stay as they are.`}</span></div>
     ${t.portainer_dirs || t.type === "stack" ? `<div class="cp-note warn">${ico("alert")}<span>${t.type === "stack"
-      ? "If the stack keeps data in Portainer's own folder (/portainer/Files/AppData), Pi Pilot changes it to this server's data folder and tells you. "
-      : "This template keeps its data in Portainer's own folder (/portainer/Files/AppData), which isn't used here, so Pi Pilot changes the location. "}You can change any folder yourself in the Compose window before deploying.</span></div>` : ""}`;
+      ? "If the stack keeps data in Portainer's own folders (/portainer/…), Pi Pilot changes them to this server's data folder and tells you. "
+      : "This template uses Portainer's own folders (/portainer/…), which aren't used here, so Pi Pilot changes the location. "}You can change any folder yourself in the Compose window before deploying.</span></div>` : ""}`;
   TPL.picks = {};
   t.env.forEach((e, i) => { if (e.select.length) TPL.picks[e.name] = pick($(`#tplE${i}`), e.select.map(o => ({ v: o.value, label: o.text })), (e.select.find(o => o.default) || e.select[0]).value, () => {}); });
   const nameChk = () => {
@@ -118,7 +118,7 @@ async function tplUse() {
     const src = TPL.data.sources.find(s => s.id === t.src);
     openComposeWith({ name, yaml: r.yaml, env: r.env || [],
       note: `Made from the <b>${esc(t.title)}</b> template (${esc(src ? src.name : t.src)}).`
-        + (r.moved ? ` <b>Location changed:</b> it kept data in Portainer's folder (<span class="mono">${esc(r.moved_from.join(", "))}${r.moved > r.moved_from.length ? ", …" : ""}</span>), so ${r.moved === 1 ? "that folder now goes" : "those folders now go"} in <b class="mono">${esc(r.base)}/</b>. Change the volumes in the file if you want them elsewhere.` : "")
+        + (r.moved ? ` <b>Location changed:</b> it used Portainer's folders, which aren't used here, so ${r.moved === 1 ? "that folder moves" : "they move"}: ${(r.moves || []).map(([a, b]) => `<span class="mono">${esc(a)}</span> → <b class="mono">${esc(b)}</b>`).join(", ")}${r.moved > (r.moves || []).length ? ", …" : ""}. Shared folders like Books or Downloads go straight under the data folder so apps can still share them. Change the volumes in the file if you want them elsewhere.` : "")
         + ((r.env || []).length ? ` Fill in its settings in the <b>Environment</b> tab.` : "")
         + ` Look it over, then <b>Check</b> and <b>Deploy</b>.`, warn: !!r.moved });
   } catch (e) { toast(e.message, "bad"); }

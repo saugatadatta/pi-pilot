@@ -240,7 +240,7 @@ def _norm(src_id, i, t):
             "repo": f'{repo.get("url", "")} · {repo.get("stackfile", "")}' if typ == "stack" else "",
             "ports": [p for p in t["ports"] if isinstance(p, str)][:20] if isinstance(t.get("ports"), list) else [],
             "env": _env(t.get("env")), "name": t["name"] if isinstance(t.get("name"), str) else "",
-            "portainer_dirs": typ == "container" and any(isinstance(v, dict) and isinstance(v.get("bind"), str) and APPDATA.match(v["bind"])
+            "portainer_dirs": typ == "container" and any(isinstance(v, dict) and isinstance(v.get("bind"), str) and _portainer(v["bind"])
                                                          for v in (t.get("volumes") if isinstance(t.get("volumes"), list) else []))}
 
 
@@ -337,19 +337,35 @@ APPDATA = re.compile(r"^/(portainer/Files/AppData|portainer/Files|srv/lsio)(/|$)
 # the same folders inside a stack's compose file: only where a path starts (after a space, quote, "-" or "=")
 APPDATA_IN_YAML = re.compile(r"(?<=[\s'\"=-])/(?:portainer/Files/AppData(?:/Config)?|portainer/Files|srv/lsio)(?=/|[\s'\":])")
 
+# Portainer's shared media folders (/portainer/Books, /portainer/Downloads…), used by several apps at once:
+# they become <data folder>/Books, <data folder>/Downloads…, so apps that share them still share them
+SHARED = re.compile(r"^/portainer/(?!Files(?:/|$))([A-Za-z0-9._-]+)(/.*)?$")
+SHARED_IN_YAML = re.compile(r"(?<=[\s'\"=-])/portainer/(?!Files(?:/|[\s'\":]))([A-Za-z0-9._-]+)(?=/|[\s'\":])")
+
+
+def _portainer(b):
+    return bool(b) and bool(APPDATA.match(b) or SHARED.match(b))
+
 
 def _bind(b, name, container, root, used, moved=None):
     """App data goes to <root>/<name>/<folder>; shared host paths (/etc/localtime, the Docker socket…) stay.
     A Portainer folder that's replaced is noted in moved, so the user is told."""
+    sh = SHARED.match(b) if b else None
+    if sh:
+        to = posixpath.join(root.rstrip("/") or "/data", sh.group(1)) + (sh.group(2) or "")
+        if moved is not None:
+            moved.append([b, to])
+        return to
     if b and not APPDATA.match(b):
         return b
-    if b and moved is not None:
-        moved.append(b)
     tail = re.sub(r"[^A-Za-z0-9._-]+", "-", container.rstrip("/").rsplit("/", 1)[-1]).strip("-.") or "data"
     if tail in used:
         tail = re.sub(r"[^A-Za-z0-9._-]+", "-", container.strip("/")).strip("-.") or f"data{len(used)}"
     used.add(tail)
-    return posixpath.join(root.rstrip("/") or "/data", name, tail)
+    to = posixpath.join(root.rstrip("/") or "/data", name, tail)
+    if b and moved is not None:
+        moved.append([b, to])
+    return to
 
 
 def compose_for(t, name, vals, root, moved=None):
@@ -399,7 +415,7 @@ async def build(tid, name, vals):
     if t.get("type") == 1:
         moved = []
         y = compose_for(t, name, vals, root, moved)
-        return {"yaml": y, "env": [], "moved": len(moved), "moved_from": moved[:3], "base": base}
+        return {"yaml": y, "env": [], "moved": len(moved), "moves": moved[:6], "base": base}
     repo = t.get("repository") if isinstance(t.get("repository"), dict) else {}
     m = re.match(r"https://github\.com/([^/]+)/([^/#?]+?)(?:\.git)?/?$", str(repo.get("url", "")))
     path = str(repo.get("stackfile", "")).lstrip("/")
@@ -413,9 +429,12 @@ async def build(tid, name, vals):
     env = [[e["name"], vals.get(e["name"], e["default"])] for e in _env(t.get("env"))]
     # the lists keep app data in Portainer's own folder; use this server's data folder instead, like container templates
     text = raw.decode("utf-8", "replace").replace("\r\n", "\n")
-    found = sorted({m.group(0) for m in APPDATA_IN_YAML.finditer(text)})
-    yaml, moved = APPDATA_IN_YAML.subn(base, text)
-    return {"yaml": yaml, "env": env, "source": url, "moved": moved, "moved_from": found[:3], "base": base}
+    rootp = root.rstrip("/") or "/data"
+    moves = {m.group(0): base for m in APPDATA_IN_YAML.finditer(text)}
+    moves.update({m.group(0): posixpath.join(rootp, m.group(1)) for m in SHARED_IN_YAML.finditer(text)})
+    yaml, n1 = APPDATA_IN_YAML.subn(base, text)
+    yaml, n2 = SHARED_IN_YAML.subn(lambda m: posixpath.join(rootp, m.group(1)), yaml)
+    return {"yaml": yaml, "env": env, "source": url, "moved": n1 + n2, "moves": sorted(map(list, moves.items()))[:6], "base": base}
 
 
 # ---------------- routes ----------------
