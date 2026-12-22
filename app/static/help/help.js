@@ -267,7 +267,7 @@ window.PP_HELP = [
       { p: "Pi Pilot reuses the app lists the self-hosting community already keeps for Portainer. It invents nothing: a template becomes an ordinary compose file in the [[compose|Compose window]], where you read it, **Check** it and **Deploy** it as usual." },
       { features: [
         ["chip", "Lists That Suit The Server", "A Raspberry Pi gets ARM lists such as pi-hosted; a PC or cloud server gets x86 lists such as Portainer's and Lissy93's. LinuxServer.io shows on both."],
-        ["download", "Always Current", "Lists are downloaded from their own repositories, then refreshed once a day. The gallery shows when each list last changed."],
+        ["download", "Always Current", "Lists are downloaded from their own repositories and checked once a day; a list is downloaded again only when it changed. Icons are kept, so the gallery opens quickly."],
         ["box", "Containers And Stacks", "One-container apps are written as a compose file; stack apps bring their own compose file from GitHub."],
         ["drive", "Your Data Folder", "App data goes in /data/<name>/, never in Portainer's own folder. Change the folder under App Settings → Containers."],
         ["check", "Checked Before It Runs", "Nothing starts until the Check passes and you click Deploy, exactly as with your own files."],
@@ -276,7 +276,8 @@ window.PP_HELP = [
       { img: "tpl-gallery.webp", cap: "The gallery on a Raspberry Pi: its lists, when each last changed, and the apps as cards." },
       { steps: [
         "In **Containers**, click **Deploy**, then **From Template**.",
-        "Search, pick a **category**, or show only **Containers** or **Stacks**. Each card shows which list it comes from.",
+        "Search, pick a **category**, or show only **Containers** or **Stacks**. Each card shows which list it comes from; click **App Lists** above the cards to see the lists and when each last changed.",
+        "Browse every app: they show 300 to a page, with **Previous** and **Next** at the bottom.",
         "Click an app to read about it: its image or compose file, ports, notes from the list, and its settings."] },
       { h: "2. Fill It In" },
       { img: "tpl-detail.webp", cap: "An app's page: what it is, its image and ports, the list's notes, its name, and the note that its folder changes." },

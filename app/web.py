@@ -58,7 +58,7 @@ ASSET_RX = re.compile(rb'((?:src|href)="/[A-Za-z0-9_./-]+\.(?:js|css))"')
 PAGES = {"/": "/shell.html", "": "/shell.html", "/app": "/index.html", "/login": "/login.html",
          "/index.html": "/404", "/shell.html": "/404", "/login.html": "/404"}
 PUBLIC = ("/login", "/login.js", "/login.css", "/app.css", "/favicon.svg", "/theme.js")
-REASONS = {200: "OK", 204: "No Content", 302: "Found", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
+REASONS = {200: "OK", 204: "No Content", 302: "Found", 304: "Not Modified", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
            404: "Not Found", 405: "Method Not Allowed", 409: "Conflict", 413: "Payload Too Large",
            429: "Too Many Requests", 500: "Internal Server Error", 502: "Bad Gateway", 503: "Service Unavailable"}
 

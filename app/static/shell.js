@@ -264,7 +264,7 @@ function renderTabs() {
     if (id === "settings") return `<button class="stab ${ACTIVE === id ? "on" : ""}" data-tab="settings">${ico("cog").replace('class="ico"', 'class="ico sico"')}<span class="sname"><b>${ME.role === "admin" ? "App Settings" : "My Account"}</b><small>${ME.role === "admin" ? "Servers, Users, Account" : "Password, Two-Step, Theme"}</small></span><span class="tx" aria-label="Close tab">${ico("x")}</span></button>`;
     const s = byId(id); if (!s) return "";
     const sub = s.online || !s.watch ? `${s.host || s.os || "Online"}` : "Offline";
-    return `<button class="stab ${ACTIVE === id ? "on" : ""}" data-tab="${esc(id)}" data-tip="${esc(addr(s) + " · " + line(s))}">${dot(s)}<span class="sname"><b>${esc(s.name)}</b><small class="${s.online || !s.watch ? "" : "err-t"}">${esc(sub)}</small></span>${bubble(s)}<span class="tx" aria-label="Close tab">${ico("x")}</span></button>`;
+    return `<button class="stab ${ACTIVE === id ? "on" : ""}" data-tab="${esc(id)}">${dot(s)}<span class="sname"><b>${esc(s.name)}</b><small class="${s.online || !s.watch ? "" : "err-t"}">${esc(sub)}</small></span>${bubble(s)}<span class="tx" aria-label="Close tab">${ico("x")}</span></button>`;
   }).join("");
   $("#stabs").innerHTML = html + `<button class="newtab" id="newTab" aria-label="Open a server" data-tip="Open A Server">${ico("plus")}</button>`;
 }

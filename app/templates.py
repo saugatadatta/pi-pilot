@@ -86,6 +86,28 @@ def _clean_sources(lst):
 
 
 # ---------------- downloading ----------------
+def _get_list(url, etag):
+    """A list, or None when it hasn't changed since the copy tagged `etag` (GitHub answers 304)."""
+    if not url.startswith("https://"):
+        raise RuntimeError("Only https:// addresses")
+    h = {"User-Agent": "pi-pilot (+https://github.com/saugatadatta/pi-pilot)", "Accept": "application/json"}
+    if etag:
+        h["If-None-Match"] = etag
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=25) as r:
+            data = r.read(MAX_LIST + 1)
+            tag = r.headers.get("etag") or ""
+    except urllib.error.HTTPError as e:
+        if e.code == 304:
+            return None, etag
+        raise RuntimeError(f"The server answered {e.code}") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise RuntimeError(f"Couldn't download it: {getattr(e, 'reason', e)}") from None
+    if len(data) > MAX_LIST:
+        raise RuntimeError(f"Bigger than {MAX_LIST // 1048576} MB")
+    return data, tag
+
+
 def _get(url, limit, accept="*/*"):
     if not url.startswith("https://"):
         raise RuntimeError("Only https:// addresses")
@@ -141,12 +163,19 @@ def _parse(raw):
 
 
 def _refresh_sync(url):
-    raw, _ = _get(url, MAX_LIST, "application/json")
-    try:
-        tpls, ver = _parse(raw)
-    except ValueError:
-        raise RuntimeError("Not a template list: it isn't JSON") from None
-    c = {"url": url, "fetched": time.time(), "updated": _upstream_date(url), "version": ver, "templates": tpls}
+    old = _read_cache(url)
+    raw, tag = _get_list(url, (old or {}).get("etag", ""))
+    if raw is None:
+        # unchanged upstream: keep the copy, just note that it was checked
+        c = old
+        c["fetched"] = time.time()
+    else:
+        try:
+            tpls, ver = _parse(raw)
+        except ValueError:
+            raise RuntimeError("Not a template list: it isn't JSON") from None
+        c = {"url": url, "fetched": time.time(), "updated": _upstream_date(url), "version": ver, "templates": tpls, "etag": tag}
+    tpls = c["templates"]
     os.makedirs(CACHE, exist_ok=True)
     p = os.path.join(CACHE, _key(url) + ".json")
     with open(p + ".tmp", "w", encoding="utf-8") as f:
@@ -244,6 +273,42 @@ def _norm(src_id, i, t):
                                                          for v in (t.get("volumes") if isinstance(t.get("volumes"), list) else []))}
 
 
+LOGOS = {}            # icon key -> its address, for every list Pi Pilot has read
+_logo_scan = [0.0]
+
+
+def _logo_key(t):
+    u = t.get("logo") if isinstance(t, dict) else None
+    if isinstance(u, str) and u.startswith("https://"):
+        k = _key(u)
+        LOGOS[k] = u
+        return k
+    return ""
+
+
+def _scan_logos():
+    """After a restart, before the gallery was opened: learn the icons from the copies on disk (at most once a minute)."""
+    if time.time() - _logo_scan[0] < 60:
+        return
+    _logo_scan[0] = time.time()
+    try:
+        names = [n for n in os.listdir(CACHE) if n.endswith(".json")]
+    except OSError:
+        names = []
+    for n in names:
+        try:
+            with open(os.path.join(CACHE, n), encoding="utf-8") as f:
+                for t in json.load(f).get("templates", []):
+                    _logo_key(t)
+        except (OSError, ValueError, AttributeError):
+            continue
+    try:
+        for t in _parse(custom().get("text") or "{}")[0]:
+            _logo_key(t)
+    except (ValueError, RuntimeError):
+        pass
+
+
 async def gallery(force=False):
     """The lists that suit this server: missing ones (or all, with force) are downloaded now,
     stale ones refreshed in the background."""
@@ -288,6 +353,7 @@ async def gallery(force=False):
             if k in seen:
                 continue
             seen.add(k)
+            n["logo"] = _logo_key(t) if n["logo"] else ""
             out_tpl.append(n)
             info["count"] += 1
     return {"arch": arch, "sources": out_src, "templates": out_tpl, "data_root": st["data_root"]}
@@ -441,7 +507,13 @@ async def build(tid, name, vals):
 def register(app):
     @app.route("GET", "/api/templates")
     async def get_gallery(req):
-        return json_response(await gallery())
+        # the browser keeps the list; it is sent again only when it changed
+        body = json.dumps(await gallery(), separators=(",", ":"), default=str).encode()
+        tag = '"' + hashlib.sha256(body).hexdigest()[:24] + '"'
+        hdrs = {"ETag": tag, "Cache-Control": "private, no-cache"}
+        if req.headers.get("if-none-match") == tag:
+            return Response(304, b"", "application/json", hdrs)
+        return Response(200, body, "application/json", hdrs)
 
     @app.route("POST", "/api/templates/refresh")
     async def post_refresh(req):
@@ -457,10 +529,14 @@ def register(app):
         vals = {str(k): str(v) for k, v in vals.items() if isinstance(v, (str, int, float))}
         return json_response(await build(b.get("id"), name, vals))
 
-    @app.route("GET", "/api/templates/logo")
+    @app.route("GET", "/api/app/templates/icon/{key}")
     async def logo(req):
-        t = await _find(req.query.get("id", ""))
-        url = t.get("logo") if isinstance(t.get("logo"), str) else ""
+        # by the address's key, the same for every server, so the browser keeps each icon once.
+        # Only addresses found in the lists are ever downloaded.
+        key = req.params.get("key", "")
+        if key not in LOGOS and re.fullmatch(r"[0-9a-f]{20}", key):
+            await asyncio.get_running_loop().run_in_executor(None, _scan_logos)
+        url = LOGOS.get(key, "")
         if not url.startswith("https://"):
             raise HTTPError(404, "No logo")
         d = os.path.join(CACHE, "logos")
@@ -485,7 +561,7 @@ def register(app):
             with open(p + ".type", "w", encoding="utf-8") as f:
                 f.write(ctype)
         # an SVG opened on its own must not run anything: sandbox it
-        return Response(200, data, ctype, {"Cache-Control": "private, max-age=604800",
+        return Response(200, data, ctype, {"Cache-Control": "private, max-age=31536000, immutable",
                                            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
 
     @app.route("GET", "/api/app/templates")

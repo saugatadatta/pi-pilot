@@ -1,11 +1,12 @@
 // ===================== deploy from a template =====================
 // The community's Portainer app lists, chosen per server (ARM lists for a Pi, x86 lists elsewhere). Picking an app
 // builds an ordinary compose file and opens it in the Compose window, where Check runs before anything starts.
-const TPL = { data: null, q: "", cat: "", type: "", cur: null, busy: false, picks: {} };
+const TPL = { data: null, q: "", cat: "", type: "", cur: null, busy: false, picks: {}, page: 0, fk: "", srcOpen: false };
+const TPL_PER = 300;
 const TPL_TYPE = { container: "Container", stack: "Stack" };
 
 function tplSlug(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[-_]+|-+$/g, "").slice(0, 63) || "app"; }
-const tplLogo = t => t.logo ? `<img src="${esc(sUrl(`/api/templates/logo?id=${encodeURIComponent(t.id)}`))}" alt="" loading="lazy" decoding="async">`
+const tplLogo = t => t.logo ? `<img src="/api/app/templates/icon/${esc(t.logo)}" alt="" loading="lazy" decoding="async">`
   : `<b>${esc((t.title.match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase())}</b>`;
 // a logo that doesn't load becomes the app's first letter
 document.addEventListener("error", e => {
@@ -38,11 +39,13 @@ function tplSources() {
   const on = d.sources.filter(s => s.on && s.applies), off = d.sources.filter(s => s.on && !s.applies);
   const when = ts => ts ? fmt.date(ts) : "unknown";
   $("#tplSub").textContent = `Community app lists for ${fam} servers like ${HOSTNAME()}. Each app opens in the Compose window to check before deploying.`;
-  $("#tplSrcs").innerHTML = on.map(s => `<span class="tpl-src ${s.error ? "bad" : ""}" data-tip="${esc(s.error ? s.error
+  const bad = on.filter(s => s.error).length;
+  $("#tplSrcs").innerHTML = `<button class="tpl-srctog ${bad ? "bad" : ""}" data-srctog aria-expanded="${TPL.srcOpen}">${ico(bad ? "alert" : "list")}<span>${on.length} App List${on.length === 1 ? "" : "s"}${bad ? ` · ${bad} can't be read` : ""}</span>${ico("chev")}</button>`
+    + `<span class="tpl-srcbody" ${TPL.srcOpen ? "" : "hidden"}>` + on.map(s => `<span class="tpl-src ${s.error ? "bad" : ""}" data-tip="${esc(s.error ? s.error
       : `List last changed ${when(s.updated)}. Pi Pilot downloaded it ${s.fetched ? fmt.ago(s.fetched) : "—"}${s.id === "custom" ? " (pasted in App Settings)" : ""}.`)}">
       ${ico(s.error ? "alert" : "list")}<b>${esc(s.name)}</b><span>${s.count} app${s.count === 1 ? "" : "s"} · updated ${when(s.updated)}</span></span>`).join("")
     + (off.length ? `<span class="tpl-src off" data-tip="Change which lists show on which servers in App Settings → Containers">${ico("chip")}<span>${esc(off.map(s => s.name).join(", "))} ${off.length === 1 ? "is" : "are"} for ${fam === "ARM" ? "x86" : "ARM"} servers</span></span>` : "")
-    + (on.length ? "" : `<span class="tpl-src bad">${ico("alert")}<span>No list is turned on for ${fam} servers. Choose them in App Settings → Containers.</span></span>`);
+    + (on.length ? "" : `<span class="tpl-src bad">${ico("alert")}<span>No list is turned on for ${fam} servers. Choose them in App Settings → Containers.</span></span>`) + "</span>";
 }
 function tplMatches() {
   const q = TPL.q.toLowerCase();
@@ -54,12 +57,20 @@ function tplRender() {
   tplSources();
   const names = Object.fromEntries(TPL.data.sources.map(s => [s.id, s.name]));
   const list = tplMatches().sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
-  $("#tplCount").textContent = `${list.length} of ${TPL.data.templates.length} apps`;
-  $("#tplGrid").innerHTML = list.slice(0, 300).map(t => `<button class="tpl-card" data-tpl="${esc(t.id)}" data-title="${esc(t.title)}">
+  // a new search or filter starts again at page 1
+  const fk = [TPL.q, TPL.cat, TPL.type].join("|");
+  if (fk !== TPL.fk) { TPL.fk = fk; TPL.page = 0; }
+  const pages = Math.max(1, Math.ceil(list.length / TPL_PER));
+  TPL.page = Math.min(TPL.page, pages - 1);
+  const from = TPL.page * TPL_PER, to = Math.min(from + TPL_PER, list.length);
+  $("#tplCount").textContent = pages > 1 ? `${from + 1}–${to} of ${list.length} apps` : `${list.length} of ${TPL.data.templates.length} apps`;
+  const pager = pages > 1 ? `<div class="tpl-pager"><button class="btn" data-pg="-1" ${TPL.page ? "" : "disabled"}><span class="pg-prev">${ico("chev")}</span>Previous</button>`
+    + `<span>Page ${TPL.page + 1} of ${pages}</span><button class="btn" data-pg="1" ${TPL.page < pages - 1 ? "" : "disabled"}>Next<span class="pg-next">${ico("chev")}</span></button></div>` : "";
+  $("#tplGrid").innerHTML = list.slice(from, to).map(t => `<button class="tpl-card" data-tpl="${esc(t.id)}" data-title="${esc(t.title)}">
       <span class="tpl-logo">${tplLogo(t)}</span>
       <span class="tpl-main"><b>${esc(t.title)}</b><span class="tpl-tags"><span class="tpl-type ${t.type}">${TPL_TYPE[t.type]}</span><span>${esc(names[t.src] || t.src)}</span></span>
       <span class="tpl-desc">${esc(t.desc || t.image || "No description")}</span></span></button>`).join("")
-    + (list.length > 300 ? `<p class="tpl-more">Showing 300 of ${list.length}. Search to narrow it down.</p>` : "")
+    + pager
     || `<div class="tpl-wait">${ico("box")}<span>No app matches${TPL.q ? ` "${esc(TPL.q)}"` : ""}.</span></div>`;
 }
 function tplShowList() {
@@ -126,7 +137,12 @@ async function tplUse() {
 }
 function tplClose() { $("#tplScrim").classList.remove("on"); closeMenu(); }
 
-$("#tplGrid").addEventListener("click", e => { const c = e.target.closest("[data-tpl]"); if (c) tplOpen(c.dataset.tpl); });
+$("#tplGrid").addEventListener("click", e => {
+  const pg = e.target.closest("[data-pg]");
+  if (pg) { TPL.page += +pg.dataset.pg; tplRender(); $("#tplGrid").scrollTop = 0; return; }
+  const c = e.target.closest("[data-tpl]"); if (c) tplOpen(c.dataset.tpl);
+});
+$("#tplSrcs").addEventListener("click", e => { if (e.target.closest("[data-srctog]")) { TPL.srcOpen = !TPL.srcOpen; tplSources(); } });
 let tplT = 0;
 $("#tplQ").addEventListener("input", () => { clearTimeout(tplT); tplT = setTimeout(() => { TPL.q = $("#tplQ").value.trim(); tplRender(); $("#tplGrid").scrollTop = 0; }, 120); });
 $("#tplType").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; TPL.type = b.dataset.t; $$("#tplType button").forEach(x => x.classList.toggle("on", x === b)); tplRender(); });
