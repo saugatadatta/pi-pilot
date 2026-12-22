@@ -633,11 +633,12 @@ $("#btnUpd").onclick = () => loadImgUpd(true);
 const CLEAN_KINDS = [["images", "Images", "box"], ["networks", "Networks", "route"], ["volumes", "Volumes", "drive"]];
 $("#btnPrune").onclick = async () => {
   if (CT.pull) return toast("Wait for the image download to finish first", "bad");
-  dlg({ title: "Clean Up Docker", ok: "", cancel: "Cancel", wide: true,
+  dlg({ title: "Clean Up Docker", ok: "", cancel: "Cancel",
     html: `<div class="cscan">
       <div class="cs-head">${ico("broom", "ico cs-broom")}<div><b id="csTitle">Scanning Docker…</b><small>Images, networks and volumes no container uses, running or stopped.</small></div></div>
       <div class="cs-cards">${CLEAN_KINDS.map(([k, label, icon]) => `<div class="cs-card" data-sl="${k}"><div class="cs-ring">${ico(icon)}</div><b>${label}</b><em>Scanning…</em></div>`).join("")}</div>
       <div class="cs-bar"><i></i></div></div>` });
+  $("#dialog").classList.add("compact");          // small while scanning; widened only for a list to tick
   let u;
   try { u = await api("/api/images/unused"); }
   catch (e) { dlgUpdate({ html: `<div class="scanbox">${ico("alert", "ico scanico bad")}<b>Couldn't scan Docker</b><small>${esc(e.message)}</small></div>`, cancel: "Close" }); return; }
@@ -655,7 +656,14 @@ $("#btnPrune").onclick = async () => {
   if (!$("#dBody [data-sl]")) return;
   const total = free.images.length + free.networks.length + free.volumes.length;
   if (!total && !u.networks.length && !u.volumes.length) {
-    dlgUpdate({ cancel: "Close", html: `<div class="scanbox">${ico("check", "ico scanico ok")}<b>Everything is in use</b><small>${u.total} image${u.total === 1 ? "" : "s"}, ${u.net_total} network${u.net_total === 1 ? "" : "s"} and ${u.vol_total} volume${u.vol_total === 1 ? "" : "s"}, each used by a container. Nothing to clean up.</small></div>` });
+    $("#dialog").classList.add("tiny");
+    const stat = (n, one, many, icon) => `<div>${ico(icon)}<b>${n}</b><small>${n === 1 ? one : many}</small></div>`;
+    dlgUpdate({ cancel: "Close", html: `<div class="allclean">
+      <span class="ac-badge">${ico("check")}</span>
+      <b>All Clean</b>
+      <small>Every image, network and volume is used by a container, running or stopped.</small>
+      <div class="ac-stats">${stat(u.total, "Image", "Images", "box")}${stat(u.net_total, "Network", "Networks", "route")}${stat(u.vol_total, "Volume", "Volumes", "drive")}</div>
+    </div>` });
     return;
   }
   const volB = free.volumes.reduce((a, x) => a + (x.b || 0), 0), volSome = free.volumes.some(x => x.b == null);
@@ -674,6 +682,7 @@ $("#btnPrune").onclick = async () => {
     u.volumes.map(v => row("volumes", v.name, false, v.anon ? `${esc(v.name.slice(0, 12))}… <span class="muted">(no name)</span>` : esc(v.name),
       esc(v.project ? `from deployment ${v.project}` : v.created ? `created ${v.created}` : "volume"), v.project && v.created ? esc(v.created) : "", esc(v.size || "–"), keptTag(v), v.kept)).join(""));
   const tile = (n, label, extra) => `<div><b>${n}</b><small>${label}${extra ? ` · ${extra}` : ""}</small></div>`;
+  $("#dialog").classList.remove("compact"); $("#dialog").classList.add("wide");
   dlgUpdate({ ok: "Remove", cls: "btn danger", cancel: "Cancel",
     html: `<div class="unhead">${tile(free.images.length, `Unused Image${free.images.length === 1 ? "" : "s"}`, free.images.length ? `${esc(u.free)}${u.exact ? "" : " at most"}` : "")}${tile(free.networks.length, `Unused Network${free.networks.length === 1 ? "" : "s"}`, "")}${tile(free.volumes.length, `Unused Volume${free.volumes.length === 1 ? "" : "s"}`, free.volumes.length && volB ? `${volSome ? "over " : ""}${fmt.bytes(volB)}` : "")}</div>
       <div class="unlist grouped">${imgs}${nets}${vols}</div>

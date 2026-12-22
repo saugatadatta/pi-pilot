@@ -309,7 +309,7 @@ function dlg({ title, html = "", ok = "OK", cls = "btn primary", cancel = "Cance
   if (dlgResolve) dlgResolve(false);
   $("#dTitle").textContent = title; $("#dBody").innerHTML = html + `<p class="derr bad" hidden></p>`;
   $("#dOk").textContent = ok; $("#dOk").className = cls; $("#dOk").hidden = !ok; $("#dOk").disabled = false;
-  $("#dCancel").textContent = cancel || "Close"; $("#dialog").classList.toggle("wide", wide);
+  $("#dCancel").textContent = cancel || "Close"; $("#dialog").classList.toggle("wide", wide); $("#dialog").classList.remove("compact", "tiny");
   const ack = $("#dBody [data-ack]"); if (ack) { $("#dOk").disabled = true; ack.onchange = () => { $("#dOk").disabled = !ack.checked; }; }
   $("#scrim").classList.add("on");
   dlgRun = run;
