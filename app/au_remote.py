@@ -117,6 +117,18 @@ def label(img, ref=""):
     return best or (img or {}).get("Id", "sha256:?").split(":", 1)[-1][:12]
 
 
+def pair(old_img, new_img, ref):
+    """from and to labels; when both carry the same version (a build between releases), the commits tell them apart."""
+    a, b = label(old_img, ref), label(new_img, ref)
+    if a != b:
+        return a, b
+    def short(img):
+        rev = (((img or {}).get("Config") or {}).get("Labels") or {}).get("org.opencontainers.image.revision") or ""
+        return rev[:7] if len(rev) >= 7 else (img or {}).get("Id", "sha256:?").split(":", 1)[-1][:7]
+    sa, sb = short(old_img), short(new_img)
+    return (a, b) if sa == sb or "·" in a else (f"{a} · {sa}", f"{b} · {sb}")
+
+
 def repo_of(ref):
     last = ref.rsplit("/", 1)[-1]
     return ref.rsplit(":", 1)[0] if ":" in last else ref
@@ -446,7 +458,7 @@ def run_one(it, self_id, detached, base):
         tag_img = image(ref)
         if tag_img and dg in digests(tag_img) and tag_img["Id"] != c["Image"]:
             new_img = tag_img
-            res["to"] = label(new_img, ref)
+            res["from"], res["to"] = pair(old_img, new_img, ref)
             res["new_id"] = new_img["Id"]
             if res.get("self"):
                 step(ct, "The newer image is downloaded: Pi Pilot replaces itself in a separate run that carries on while it restarts")
@@ -466,7 +478,7 @@ def run_one(it, self_id, detached, base):
                 step(ct, f"{ref} is up to date", "ok")
                 return dict(res, res="current", to=res["from"])
             step(ct, f"Downloaded the new image ({mb(new_img.get('Size'))})")
-        res["to"] = label(new_img, ref)
+        res["from"], res["to"] = pair(old_img, new_img, ref)
         res["new_id"] = new_img["Id"]
         clean_downloads(ct, ref, {new_img["Id"], c["Image"]}, it.get("prev") or ())
         if res.get("self"):
