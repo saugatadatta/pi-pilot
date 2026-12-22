@@ -207,7 +207,6 @@ function setTheme(t) {
 }
 function syncTheme() {
   const t = document.documentElement.dataset.theme;
-  $$("#themeTabs button").forEach(b => b.classList.toggle("on", b.dataset.themeSet === t));
   $("#appMenu [data-theme-toggle] em").textContent = t === "dark" ? "Light Theme" : "Dark Theme";
   $("#appMenu [data-theme-toggle] use").setAttribute("href", t === "dark" ? "#i-sun" : "#i-moon");
 }
@@ -215,7 +214,6 @@ function syncTheme() {
 addEventListener("storage", e => {
   if (e.key === "pp-theme" && (e.newValue === "dark" || e.newValue === "light") && e.newValue !== document.documentElement.dataset.theme) setTheme(e.newValue);
 });
-$("#themeTabs").addEventListener("click", e => { const b = e.target.closest("[data-theme-set]"); if (b) setTheme(b.dataset.themeSet); });
 
 // ===================== servers: look =====================
 const OS = { raspbian: ["Pi", "pi"], debian: ["D", "debian"], ubuntu: ["U", "ubuntu"], fedora: ["F", "fedora"], rhel: ["R", "rhel"], centos: ["C", "rhel"],

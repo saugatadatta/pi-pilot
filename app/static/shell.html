@@ -48,7 +48,6 @@
       <button data-sec="s-ct" class="admin-only" id="ctNav" hidden><svg class="ico"><use href="#i-box"/></svg><span>Containers</span></button>
       <button data-sec="s-account"><svg class="ico"><use href="#i-user"/></svg><span>My Account</span></button>
       <button data-sec="s-users" class="admin-only"><svg class="ico"><use href="#i-users"/></svg><span>Users</span><span class="cnt" id="cntUsers"></span></button>
-      <button data-sec="s-look"><svg class="ico"><use href="#i-sun"/></svg><span>Appearance</span></button>
       <button data-sec="s-about"><svg class="ico"><use href="#i-info"/></svg><span>About</span></button>
     </nav>
     <div class="setbody" id="setbody">
@@ -127,8 +126,7 @@
         </div>
       </div>
 
-      <div class="split">
-        <div class="panel" id="s-account">
+      <div class="panel" id="s-account">
           <div class="ph"><h3>My Account</h3><span class="aside" id="acctAside"></span></div>
           <div class="rows">
             <div><span><b>Password</b><small id="pwInfo">At least 10 characters</small></span><button class="btn" data-chpw>Change Password…</button></div>
@@ -136,13 +134,6 @@
             <div><span><b>Sign Out Everywhere Else</b><small>Your other phones and browsers have to sign in again.</small></span><button class="btn danger" id="signOutOthers">Sign Out Others…</button></div>
           </div>
         </div>
-        <div class="panel" id="s-look">
-          <div class="ph"><h3>Appearance</h3><span class="aside">This Device Only</span></div>
-          <div class="rows">
-            <div><span><b>Theme</b><small>Dark is the default.</small></span><div class="tabs" id="themeTabs"><button data-theme-set="light">Light</button><button data-theme-set="dark">Dark</button></div></div>
-          </div>
-        </div>
-      </div>
 
       <div class="panel admin-only" id="s-users">
         <div class="ph"><h3>Users</h3><span class="ph-right"><span class="aside" id="usersAside"></span><button class="btn primary sm" id="addUserBtn"><svg class="ico"><use href="#i-plus"/></svg>Add User</button></span></div>

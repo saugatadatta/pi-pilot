@@ -662,7 +662,7 @@ window.PP_HELP = [
       { h: "What Read Only Users Can't Do" },
       { list: [
         "Change anything: no start, stop, restart, install, deploy, delete or settings, on any screen. The server refuses it, not just the page.",
-        "Open a terminal or a container shell, see backups, server accounts and sign-ins, or App Settings (apart from their own account and the theme).",
+        "Open a terminal or a container shell, see backups, server accounts and sign-ins, or App Settings (apart from their own account).",
         "See a server's address, port, sign-in user or fwknop settings. IP and MAC addresses are blanked in everything they are sent, live readings included.",
         "Open servers they haven't been given."] },
       { h: "Adding A User" },
@@ -701,9 +701,6 @@ window.PP_HELP = [
         "**Time Zone & Clock** covers a server's time zone (System & Power) and which clock schedules follow (App Settings → Time)."] },
       { warn: "You can't remove yourself, change your own role or reset your own two-step sign-in, so there is always an admin who can get in." },
     ] },
-  { id: "settings-look", group: "App Settings", icon: "sun", title: "Appearance",
-    sum: "Dark or light theme.",
-    blocks: [ { img: "settings-look.webp" },{ p: "Pi Pilot starts dark. Switch here, or with the sun and moon button in a server's top bar. Your choice is remembered in this browser." }] },
   { id: "faq", group: "Start Here", icon: "alert", title: "Questions And Problems",
     sum: "Quick answers to common questions.",
     blocks: [

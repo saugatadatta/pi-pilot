@@ -507,8 +507,8 @@ body.ro #s-watch .select, body.ro #s-watch .switch { pointer-events: none; opaci
 .rcgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .rcgrid code { font-family: var(--mono); font-size: 13px; padding: 7px 8px; background: var(--sunken); text-align: center; user-select: all; }
 
-/* Read Only: the settings tab is only their own account and the theme */
-body.ro #setnav button:not([data-sec="s-account"]):not([data-sec="s-look"]),
+/* Read Only: the settings tab is only their own account */
+body.ro #setnav button:not([data-sec="s-account"]),
 body.ro #s-servers, body.ro #s-key, body.ro #s-watch, body.ro #s-users, body.ro #s-about { display: none !important; }
 /* server picker for Read Only users */
 .srvpick > span { display: flex; justify-content: space-between; align-items: baseline; }

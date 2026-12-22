@@ -89,7 +89,7 @@
 
   // which topic fits what is on screen now
   const SEC = { "s-servers": "settings-servers", "s-key": "settings-key", "s-watch": "settings-watch", "s-notify": "settings-notify", "s-mail": "settings-notify", "s-tg": "settings-notify", "s-time": "settings-time", "s-alerts": "settings-alerts", "s-ct": "settings-containers",
-    "s-account": "settings-account", "s-users": "settings-users", "s-look": "settings-look", "s-about": "start" };
+    "s-account": "settings-account", "s-users": "settings-users", "s-about": "start" };
   function context() {
     if ($("#addScrim")?.classList.contains("on")) return "add-server";
     const pane = document.querySelector("#stage > [data-pane].on");
