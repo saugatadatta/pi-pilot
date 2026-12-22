@@ -364,7 +364,7 @@ async function loadSettings() {
   renderAccount();
   api("/api/about").then(a => {
     $("#aboutVer").textContent = `Version ${a.version}`; $("#aboutRepo").href = a.repo;
-    $("#aboutTpl").innerHTML = (a.templates || []).map(([n, by, u, thanks]) => `<div><span><b><a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a></b><small>${esc(by)}</small></span><span class="thanks"><svg class="ico"><use href="#i-heart"/></svg>${esc(thanks || "Thank you")}</span></div>`).join("");
+    $("#aboutTpl").innerHTML = (a.templates || []).map(([n, by, u, thanks]) => `<div><span class="tc-head"><i class="tc-mono" aria-hidden="true">${esc((n.match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase())}</i><span><b><a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a></b><small>${esc(by)}</small></span></span><span class="thanks"><svg class="ico"><use href="#i-heart"/></svg><span>${esc(thanks || "Thank you")}</span></span></div>`).join("");
     $("#aboutTplHead").hidden = !(a.templates || []).length;
   }).catch(() => {});
   if (ME.role !== "admin") { goSec("s-account"); return; }   // Read Only: their own account and the theme, nothing else
