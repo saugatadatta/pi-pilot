@@ -283,6 +283,16 @@ def docker_issue(text, msg):
         issue.update(line=line, title=f"{kind.title()} {n} isn't declared", why=f"A service uses the {kind} {n}, but the file has no top-level {kind}s: entry for it. Add it there, or mark it external: true if it already exists.")
     elif "no service" in msg.lower() or "empty compose file" in msg.lower() or "services must be a mapping" in msg:
         issue.update(title="The file has no services", why="A compose file needs a services: section with at least one service under it.")
+    elif a := re.search(r"required variable ([A-Za-z_][\w]*) is missing a value(?::\s*(.*))?", msg):
+        v, hint = a.group(1), (a.group(2) or "").strip()
+        issue.update(line=first_line(text, "${" + v) or line, title=f"{v} needs a value",
+                     why=f"The file marks {v} as required, so Compose won't start without it." + (f" It says: {hint}." if hint else "")
+                         + " Add it under Environment.",
+                     fix={"type": "env", "name": v, "label": f"Add {v}"})
+    elif a := re.search(r"services\.([\w.-]+)\.container_name '' does not match", msg):
+        issue.update(title=f"{a.group(1)} has an empty container name",
+                     why="container_name: is empty, usually because it is set from a variable with no value (like ${SERVICE}). "
+                         "Give that variable a value under Environment, write a name, or delete the line to let Compose name it.")
     elif "invalid interpolation format" in msg:
         issue.update(title="A ${…} variable is written wrong", why="Variables are written ${NAME} or ${NAME:-default}. A literal $ has to be written $$.")
     elif "depends on undefined service" in msg or "depends_on" in msg:
@@ -371,8 +381,14 @@ def explain(text, i, name):
         out.update(line=ln, title="version: is no longer used", why="Docker Compose ignores the version line and warns about it. It can be deleted.",
                    fix={"type": "drop_line", "line": ln, "label": "Delete The Line"} if ln else None)
     elif c == "dir_used":
-        out.update(field="name", title=f"{i['path']} is already used",
-                   why=f"That folder still holds a compose file, .env or backups from an earlier deployment called {name}. Pick another name, or move that folder away first, so nothing in it is overwritten or lost.")
+        if i.get("replace"):
+            out.update(field="name", title=f"{i['path']} is left from an earlier try",
+                       why=f"It holds only the compose file Pi Pilot saved for an earlier {name}, and nothing called {name} is running: "
+                           "most likely a deploy that didn't finish. Replace It removes that file (and its .env), so this deploy can use the folder.",
+                       fix={"type": "leftover", "name": name, "label": "Replace It"})
+        else:
+            out.update(field="name", title=f"{i['path']} is already used",
+                       why=f"That folder still holds a compose file, .env or backups from an earlier deployment called {name}. Pick another name, or move that folder away first, so nothing in it is overwritten or lost.")
     elif c == "name_taken":
         out.update(field="name", title=f"{name} already exists on this server",
                    why="Deploying under the same name would take over that deployment's containers. Pick another name, or right-click one of its containers and choose Compose… to change it.")
@@ -414,20 +430,36 @@ def explain(text, i, name):
                    fix={"type": "use_volume", "vol": i["vol"], "real": i["real"], "line": key_line(text, ["volumes", i["vol"]]), "label": "Use This Volume"})
     elif c == "dir":
         out.update(line=first_line(text, i["path"]), title=f"Folder {i['path']} doesn't exist",
-                   why="Docker would create it owned by root, and many images can't write to a root-owned folder. Create it first so it belongs to your user."
+                   why="Docker would create it owned by root, and many images can't write to a root-owned folder. Pi Pilot creates it when you deploy, so it belongs to your user; or create it now."
                        + (" Its parent folder needs admin rights, so Pi Pilot creates it with sudo and then hands it to your user." if i.get("sudo") else "")
                        + _runs_as(i),
                    fix={"type": "mkdir", "path": i["path"], "label": "Create The Folder",
-                        **({"owner": f"{i['uid']}:{i['gid']}"} if i.get("runs_as") else {})})
+                        **({"owner": f"{i['uid']}:{i['gid']}"} if i.get("runs_as") and i.get("uid") else {})})
     elif c == "vol_perm":
         out.update(line=key_line(text, ["services", svc, "user"]), title=f"{svc} may not be able to write to volume {i['vol']}",
                    why=f"{svc} runs as user {i['user']}, but a new volume starts out owned by root, unless the image already has "
                        f"{i['target']} owned by that user. If {svc} stops with \"Permission denied\", remove user: {i['user']}, "
                        "or use a folder on the server owned by that user instead of the volume.")
     elif c == "bind_perm":
-        out.update(line=first_line(text, i["path"]), title=f"{svc} can't write to {i['path']}",
-                   why=f"{svc} runs as user {i['user']}, but {i['path']} belongs to {i['owner']} and others can't write to it. "
-                       f"Give it to that user on the server (chown {i['uid']}:{i['gid']} {i['path']}), or add :ro to the mount if {svc} only reads it.")
+        how = {"puid": " (its PUID and PGID)", "image": " (set by its image)"}.get(i.get("via"), "")
+        may = "may not be able to write" if i.get("via") == "puid" else "can't write"
+        own = f"{i['uid']}:{i['gid']}"
+        out.update(line=first_line(text, i["path"]), title=f"{svc} {may} to {i['path']}",
+                   why=f"{svc} runs as user {i['user']}{how}, but {i['path']} belongs to {i['owner']} and others can't write to it. "
+                       + ("Some images fix their own folders when they start; many don't. " if i.get("via") == "puid" else "")
+                       + (f"It's empty, so Pi Pilot can give it to that user." if i.get("empty") else
+                          f"It already holds files, so Pi Pilot only changes it when you ask: Give It And Its Files To User {own} "
+                          f"(after you confirm), or on the server: sudo chown -R {own} {i['path']}.")
+                       + f" Or add :ro to the mount if {svc} only reads it.",
+                   fix={"type": "chown", "path": i["path"], "owner": own, "label": f"Give It To User {own}"} if i.get("empty") else
+                       {"type": "chown", "path": i["path"], "owner": own, "all": True, "label": f"Give It And Its Files To User {own}"})
+    elif c == "img_vol":
+        ln, frm, to = _mount_line(text, i["target"], i["want"])
+        out.update(line=ln, title=f"{svc} keeps its data in {i['want']}, not {i['target']}",
+                   why=f"The image {i['image']} stores its data in {i['want']}, but the file mounts "
+                       f"{i['source'] or 'a volume'} at {i['target']}, which the image doesn't use. The data would go to an unnamed "
+                       f"Docker volume instead, and be easy to lose. Most likely a typo: mount it at {i['want']}.",
+                   fix={"type": "replace", "line": ln, "from": frm, "to": to, "label": f"Use {i['want']}"} if ln else None)
     elif c == "file_missing":
         ln = first_line(text, i["path"].lstrip("./") if i.get("local") else i["path"])
         where = f"the deployment's folder ({i.get('dir')}), which only holds the compose file" if i.get("local") else "this server"
@@ -437,7 +469,7 @@ def explain(text, i, name):
     elif c == "dir_needed":
         out.update(line=first_line(text, i["path"]), title=f"Folder {i['path']} must exist first",
                    why="This mount is written in the long form, which doesn't create missing folders: Docker would refuse to start "
-                       f"{svc}. Create it first." + (" Its parent needs admin rights, so Pi Pilot creates it with sudo and hands it to your user." if i.get("sudo") else "")
+                       f"{svc}. Pi Pilot creates it when you deploy, or create it now." + (" Its parent needs admin rights, so Pi Pilot creates it with sudo and hands it to your user." if i.get("sudo") else "")
                        + _runs_as(i),
                    fix={"type": "mkdir", "path": i["path"], "label": "Create The Folder",
                         **({"owner": f"{i['uid']}:{i['gid']}"} if i.get("runs_as") else {})})
@@ -452,6 +484,18 @@ def explain(text, i, name):
                        "Write the full path instead (like /data/...), keep the name, or move the files yourself first.")
     elif c == "save":
         out.update(title="Pi Pilot can't save the file there", why=f"{i['path']} isn't writable by the user Pi Pilot signs in as, so the file can't be written.")
+    elif c == "disk_low":
+        gb = lambda b: f"{b / 1e9:.1f} GB"
+        out.update(line=0, title=("Not enough disk space for the images" if i["kind"] == "bad" else "Disk space will be tight"),
+                   why=f"The new images are about {gb(i['download'])} to download and take roughly {gb(i['need'])} once unpacked, "
+                       f"but the server has {gb(i['free'])} free. A full disk can stop every app on the server, not just this one. "
+                       "Free some space first (Clean Up removes unused images), or deploy fewer apps at once.")
+    elif c == "img_arch":
+        pl = ", ".join(i.get("platforms") or []) or "other processors"
+        out.update(line=key_line(text, ["services", svc, "image"]), title=f"{i['image']} has no version for this server ({i['arch']})",
+                   why=f"This server's processor is {i['arch']}, but the image is only built for {pl}. Docker couldn't download it "
+                       "(\"no matching manifest\"), or it wouldn't start. Pick an image or tag made for this processor, "
+                       "or deploy it on a server with one of those processors.")
     elif c == "img_missing":
         out.update(line=key_line(text, ["services", svc, "image"]), title=f"Image {i['image']} isn't on its registry",
                    why="That name or tag doesn't exist, so the pull would fail. Check the spelling and the version after the colon.")
@@ -470,10 +514,27 @@ def explain(text, i, name):
     return out
 
 
+def _mount_line(text, target, want=""):
+    """The line that mounts something at exactly this path inside the container (short or long form), with the
+    exact text to swap so only the container side changes: (line, from, to). The host side may contain the same
+    letters (/data/x/backups:/backup), so the match includes the ':' or 'target:' in front of the path."""
+    rx = re.compile(r"(:|target:\s*[\"']?)" + re.escape(target) + r"(?=[\"'\s:]|$)")
+    for n, ln in enumerate(text.split("\n"), 1):
+        hits = list(rx.finditer(ln))
+        if len(hits) == 1:
+            m = hits[0]
+            return n, m.group(0), m.group(1) + want
+    return 0, "", ""
+
+
 def _runs_as(i):
     if not i.get("runs_as"):
         return ""
-    return f" {i['runs_svc']} runs as user {i['runs_as']}, so Pi Pilot creates the folder owned by that user, and {i['runs_svc']} can write to it."
+    how = {"puid": " (its PUID and PGID)", "image": " (set by its image)"}.get(i.get("via"), "")
+    if i.get("uid") is None:
+        return (f" {i['runs_svc']} runs as user {i['runs_as']}{how}. Pi Pilot looks up that user's number in the image once it is "
+                f"downloaded, and creates the folder owned by it, so {i['runs_svc']} can write to it.")
+    return f" {i['runs_svc']} runs as user {i['runs_as']}{how}, so Pi Pilot creates the folder owned by that user, and {i['runs_svc']} can write to it."
 
 
 # (group, short name shown in the list, what the check covers, shown on hover)
@@ -490,8 +551,8 @@ GROUP = {"port": "port", "port_dup": "port", "cname": "cname", "net_missing": "n
          **{k: "net" for k in ("net_driver", "net_swarm", "net_ifname_bad", "net_ifname_used", "net_subnet_bad", "net_subnet_host", "net_gateway",
                                "net_range", "net_overlap", "net_route", "net_twin", "net_changed")},
          **{k: "ip" for k in ("ip_bad", "ip_scale", "ip_v6", "ip_nosubnet", "ip_outside", "ip_reserved", "ip_dup", "ip_taken", "ip_in_range")},
-         "dollar": "env", "file_missing": "dir", "dir_needed": "dir",
-         "dir": "dir", "env": "env", "img_missing": "img", "img_unknown": "img", "rename_vol": "vol", "rename_rel": "dir"}
+         "dollar": "env", "file_missing": "dir", "dir_needed": "dir", "img_vol": "dir",
+         "dir": "dir", "env": "env", "img_missing": "img", "img_unknown": "img", "img_arch": "img", "disk_low": "img", "rename_vol": "vol", "rename_rel": "dir"}
 
 
 def _clean(b, need_name=True):
@@ -598,8 +659,10 @@ async def run_check(name, yml, env, mode, rename_from=None):
         groups.add("docker")
     passed = [{"t": t, "tip": tip, "wait": not r.get("docker_ok") and k != "docker"} for k, t, tip in PASSED if k not in groups]
     issues.sort(key=lambda i: (i["kind"] != "bad", i.get("line") or 0))
+    # the bind folders to create at deploy, with the user each one goes to (the issues above are only for reading)
+    folders = [{k: i.get(k) for k in ("path", "runs_as", "uid", "gid", "image")} for i in found if i["code"] in ("dir", "dir_needed")]
     return {"issues": issues, "docker": bool(r.get("docker_ok")), "passed": passed, "summary": r.get("summary"),
-            "ok": not any(i["kind"] == "bad" for i in issues), "rename": rename_from}
+            "ok": not any(i["kind"] == "bad" for i in issues), "rename": rename_from, "folders": folders}
 
 
 SYSTEM_DIRS = ("/proc", "/sys", "/dev", "/boot", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/run", "/var/lib/docker", "/root")
@@ -724,50 +787,38 @@ def register(app):
     @app.route("POST", "/api/compose/mkdir")
     async def mkdir(req):
         b = await req.json()
-        path, owner = str(b.get("path") or ""), str(b.get("owner") or "")
-        if not path.startswith("/") or ".." in path.split("/") or "\x00" in path or len(path) > 400:
-            raise HTTPError(400, "Give a full folder path")
-        if owner and not re.fullmatch(r"[1-9]\d{0,9}:\d{1,10}", owner):
-            raise HTTPError(400, "The owner must be a user number and group number, like 1000:1000")
-        path = posixpath.normpath(path)
-        # where the path really leads on the server (links followed), so /var/run or /./etc can't sneak past the list
-        rr = (await host.run(f"realpath -m -- {q(path)}; printf '%s\\n' \"$HOME\"", timeout=10)).out.splitlines()
-        real, home = (rr + [path, ""])[:2] if len(rr) >= 2 else (path, "")
-        inside = lambda y, x: y == x or y.startswith(x.rstrip("/") + "/")
-        # the signed-in user's own home is theirs (root's is /root), the rest of the system list is not
-        sysdir = None if home.startswith("/") and home != "/" and inside(real, home) else \
-            next((x for x in SYSTEM_DIRS for y in (path, real) if inside(y, x)), None)
-        if sysdir:
-            raise HTTPError(409, f"Pi Pilot won't create folders inside {sysdir}: pick a folder for data, like /data or /srv")
-        existed = (await host.run(f"[ -e {q(path)} ] && echo Y || echo N", timeout=10)).out.strip() == "Y"
-        if existed:
-            # already there: nothing is changed, and a folder that exists is never given to another user
-            if owner:
-                raise HTTPError(409, f"{path} already exists, so Pi Pilot leaves its owner as it is")
-            return json_response({"ok": True, "existed": True})
+        return json_response(await make_folder(b.get("path"), b.get("owner")))
 
-        async def hand_over(res):
-            # the service runs as its own user: the new (last) folder becomes theirs, so the container can write to it
-            if owner:
-                rc = await host.run(f"chown -h -- {q(owner)} {q(path)}", sudo=True, timeout=20)
-                if rc.rc != 0:
-                    raise HTTPError(409, f"Created {path}, but couldn't give it to user {owner}: {(rc.err or rc.out).strip()[:160] or 'sudo was refused'}")
-                res["owner"] = owner
-            return json_response(res)
-        r = await remote({"do": "mkdir", "path": path}, timeout=20)
-        if r.get("error") and "ermission" in r["error"]:
-            # the parent belongs to root (e.g. /data): create it with sudo, then hand it to the user Pi Pilot signs in as
-            who = (await host.run("printf '%s:%s' \"$(id -un)\" \"$(id -gn)\"", timeout=10)).out.strip()
-            u, g = who.split(":")[0], who.split(":")[-1]
-            # every level that doesn't exist yet is created and handed to the user, not just the last one
-            rs = await host.run(f"p={q(path)}; set --; while [ ! -d \"$p\" ]; do set -- \"$p\" \"$@\"; p=$(dirname \"$p\"); done; "
-                                f"for x; do install -d -o {q(u)} -g {q(g)} -m 755 \"$x\" || exit 1; done", sudo=True, timeout=20)
-            if rs.rc != 0:
-                raise HTTPError(409, f"Couldn't create {path}: {(rs.err or rs.out).strip()[:200] or 'sudo was refused'}")
-            return await hand_over({"ok": True, "sudo": True})
-        if r.get("error"):
-            raise HTTPError(409, r["error"])
-        return await hand_over({"ok": True})
+    @app.route("POST", "/api/compose/chown")
+    async def chown(req):
+        b = await req.json()
+        return json_response(await give_folder(b.get("path"), b.get("owner"), b.get("all") is True))
+
+    @app.route("POST", "/api/compose/leftover")
+    async def leftover(req):
+        """Remove what an unfinished deploy left in ~/pi-pilot/stacks/<name>: only when it holds nothing but the
+        files Pi Pilot writes, and nothing by that name exists on the server."""
+        b = await req.json()
+        name = str(b.get("name", "")).strip().lower()
+        if not NAME_RX.match(name):
+            raise HTTPError(400, "Unknown deployment")
+        with _claim(name):
+            if name in await projects():
+                raise HTTPError(409, f"{name} exists on this server, so its folder stays")
+            home = (await host.run("printf %s \"$HOME\"", timeout=10)).out.strip()
+            if not home.startswith("/"):
+                raise HTTPError(409, "Couldn't find the home folder")
+            d = f"{home}/pi-pilot/stacks/{name}"
+            ls = await host.run(f"cd {q(d)} 2>/dev/null && ls -A || echo PP-NODIR", timeout=10)
+            left = set(ls.out.split())
+            if "PP-NODIR" in left:
+                return json_response({"ok": True, "gone": True})
+            if left - {"docker-compose.yml", OVERRIDE, ".env"}:
+                raise HTTPError(409, f"{d} holds other files now, so Pi Pilot leaves it")
+            if not await _tidy_dir(d):
+                raise HTTPError(409, f"Couldn't remove {d}")
+            log.info("%s removed the leftover folder %s on %s", req.user, d, current().name)
+            return json_response({"ok": True})
 
     @app.route("POST", "/api/compose/deploy")
     async def deploy(req):
@@ -848,12 +899,11 @@ async def _tidy_dir(d, fname="docker-compose.yml"):
 
 
 def _last_said(said):
-    """The container's last real log line, without Compose's "name-1  | " prefix."""
-    for ln in reversed(said):
-        t = ln.split("|", 1)[-1].strip() if "|" in ln[:40] else ln.strip()
-        if t:
-            return t[:220]
-    return ""
+    """The container's last error line (or else its last line), without Compose's "name-1  | " prefix: an app often
+    prints its error and then a restart banner, and the banner says nothing about why."""
+    lines = [t for t in ((ln.split("|", 1)[-1].strip() if "|" in ln[:40] else ln.strip()) for ln in said) if t]
+    err = [t for t in lines if re.search(r"\b(error|fatal|panic|denied|cannot|can't|failed|not permitted|not writable)\b", t, re.I)]
+    return (err or lines or [""])[-1][:220]
 
 
 def _plain_fail(tail):
@@ -911,6 +961,83 @@ async def pull_images(job, st, summary):
         pass
 
 
+async def _data_path(path, what="create folders"):
+    """A full path that is safe to work on: not inside a system folder (links followed), returned normalised."""
+    if not path.startswith("/") or ".." in path.split("/") or "\x00" in path or len(path) > 400:
+        raise HTTPError(400, "Give a full folder path")
+    path = posixpath.normpath(path)
+    rr = (await host.run(f"realpath -m -- {q(path)}; printf '%s\\n' \"$HOME\"", timeout=10)).out.splitlines()
+    real, home = (rr + [path, ""])[:2] if len(rr) >= 2 else (path, "")
+    inside = lambda y, x: y == x or y.startswith(x.rstrip("/") + "/")
+    sysdir = None if home.startswith("/") and home != "/" and inside(real, home) else \
+        next((x for x in SYSTEM_DIRS for y in (path, real) if inside(y, x)), None)
+    if sysdir:
+        raise HTTPError(409, f"Pi Pilot won't {what} inside {sysdir}: pick a folder for data, like /data or /srv")
+    return path
+
+
+async def give_folder(path, owner, everything=False):
+    """Hand an EMPTY folder to the user a container runs as. A folder with files in it is changed only when the
+    user asked for it and confirmed (everything=True): then the folder and everything in it (chown -R)."""
+    path, owner = str(path or ""), str(owner or "")
+    if not re.fullmatch(r"[1-9]\d{0,9}:\d{1,10}", owner):
+        raise HTTPError(400, "The owner must be a user number and group number, like 1000:1000")
+    path = await _data_path(path, "change owners")
+    if everything:
+        # never a whole home folder or a top-level folder like /data itself: only a folder below one
+        home = (await host.run("printf %s \"$HOME\"", timeout=10)).out.strip()
+        if path.count("/") < 2 or path == home:
+            raise HTTPError(409, f"Pi Pilot won't change the owner of everything in {path}: pick the app's own folder")
+    r = await host.run(f"d={q(path)}; [ -d \"$d\" ] && [ ! -L \"$d\" ] || {{ echo NODIR; exit 0; }}; "
+                       + (f"chown -R -- {q(owner)} \"$d\" && echo OK" if everything else
+                          f"[ -z \"$(ls -A -- \"$d\")\" ] || {{ echo FULL; exit 0; }}; chown -- {q(owner)} \"$d\" && echo OK"),
+                       sudo=True, timeout=120)
+    if "NODIR" in r.out:
+        raise HTTPError(409, f"{path} isn't a folder")
+    if "FULL" in r.out:
+        raise HTTPError(409, f"{path} has files in it now, so Pi Pilot leaves its owner as it is")
+    if "OK" not in r.out:
+        raise HTTPError(409, f"Couldn't give {path} to user {owner}: {(r.err or r.out).strip()[:160] or 'sudo was refused'}")
+    return {"ok": True, "owner": owner}
+
+
+async def make_folder(path, owner=""):
+    """Create a folder for a bind mount; the new folder goes to owner (uid:gid) when given, else the signed-in user."""
+    path, owner = str(path or ""), str(owner or "")
+    if owner and not re.fullmatch(r"[1-9]\d{0,9}:\d{1,10}", owner):
+        raise HTTPError(400, "The owner must be a user number and group number, like 1000:1000")
+    path = await _data_path(path)
+    existed = (await host.run(f"[ -e {q(path)} ] && echo Y || echo N", timeout=10)).out.strip() == "Y"
+    if existed:
+        # already there: nothing is changed, and a folder that exists is never given to another user
+        if owner:
+            raise HTTPError(409, f"{path} already exists, so Pi Pilot leaves its owner as it is")
+        return {"ok": True, "existed": True}
+
+    async def hand_over(res):
+        # the service runs as its own user: the new (last) folder becomes theirs, so the container can write to it
+        if owner:
+            rc = await host.run(f"chown -h -- {q(owner)} {q(path)}", sudo=True, timeout=20)
+            if rc.rc != 0:
+                raise HTTPError(409, f"Created {path}, but couldn't give it to user {owner}: {(rc.err or rc.out).strip()[:160] or 'sudo was refused'}")
+            res["owner"] = owner
+        return res
+    r = await remote({"do": "mkdir", "path": path}, timeout=20)
+    if r.get("error") and "ermission" in r["error"]:
+        # the parent belongs to root (e.g. /data): create it with sudo, then hand it to the user Pi Pilot signs in as
+        who = (await host.run("printf '%s:%s' \"$(id -un)\" \"$(id -gn)\"", timeout=10)).out.strip()
+        u, g = who.split(":")[0], who.split(":")[-1]
+        # every level that doesn't exist yet is created and handed to the user, not just the last one
+        rs = await host.run(f"p={q(path)}; set --; while [ ! -d \"$p\" ]; do set -- \"$p\" \"$@\"; p=$(dirname \"$p\"); done; "
+                            f"for x; do install -d -o {q(u)} -g {q(g)} -m 755 \"$x\" || exit 1; done", sudo=True, timeout=20)
+        if rs.rc != 0:
+            raise HTTPError(409, f"Couldn't create {path}: {(rs.err or rs.out).strip()[:200] or 'sudo was refused'}")
+        return await hand_over({"ok": True, "sudo": True})
+    if r.get("error"):
+        raise HTTPError(409, r["error"])
+    return await hand_over({"ok": True})
+
+
 async def do_deploy(job, name, yml, env, p, opts, old=None):
     t0 = time.time()
     st = {"step": 0, "steps": STEPS, "skipped": []}
@@ -948,13 +1075,81 @@ async def do_deploy(job, name, yml, env, p, opts, old=None):
         job.log(f"Wrote .env ({len(env)} variable{'s' if len(env) != 1 else ''})")
     files = list(dict.fromkeys([posixpath.join(d, fname)] + ([posixpath.join(d, OVERRIDE)] if labels else []) + ([f for f in p["files"][1:]] if p else [])))
     base = f"cd {q(d)} && docker compose -p {q(name)} " + " ".join(f"-f {q(f)}" for f in files)
+    made_dirs = []          # the top folder of each bind folder this deploy created: a failed NEW deploy removes them if still empty
+
+    async def drop_new_dirs():
+        """Remove the folders this deploy created, but only the empty ones: anything a container wrote stays."""
+        kept = []
+        for top in reversed(made_dirs):
+            r = await host.run(f"t={q(top)}; [ -d \"$t\" ] || exit 0; find \"$t\" -depth -type d -empty -delete 2>/dev/null; "
+                               "[ -d \"$t\" ] && echo KEPT", sudo=True, timeout=30)
+            (kept.append(top) if "KEPT" in r.out else job.log(f"Removed {top}"))
+        return kept
+
+    async def tidy_failed_new():
+        """A NEW deployment that failed before anything ran: take away its saved file and the folders it made."""
+        msg = ""
+        if not p:
+            kept = await drop_new_dirs()
+            if await _tidy_dir(d, fname):
+                job.log(f"Removed {d}")
+                msg = " Nothing this deploy made is left on the server; your file is still in the editor."
+            if kept:
+                msg = f" Kept {', '.join(kept)}: {'they hold' if len(kept) > 1 else 'it holds'} files."
+        return msg
+
     # 3) pull
     step(2)
     if opts["pull"]:
-        await pull_images(job, st, chk.get("summary") or {})
+        try:
+            await pull_images(job, st, chk.get("summary") or {})
+        except RuntimeError as e:
+            raise RuntimeError(str(e) + await tidy_failed_new()) from None
     else:
         st["skipped"].append(2)
         job.log("Skipped: Pull Images First is off")
+    # bind folders that don't exist yet: made by Pi Pilot, not by Docker (which would make them root's), owned by
+    # the user the service runs as: user:, PUID/PGID, or the USER its image sets (a name is looked up in the image,
+    # which is downloaded by now), or else by the signed-in user
+    ids = {}
+    for i in chk.get("folders") or []:
+        if not i.get("path"):
+            continue
+        owner = f"{i['uid']}:{i['gid'] if i.get('gid') is not None else i['uid']}" if i.get("runs_as") and i.get("uid") else ""
+        if not owner and i.get("runs_as") and i.get("uid") is None and i.get("image"):
+            key = (i["image"], i["runs_as"])
+            if key not in ids:
+                r = await remote({"do": "imguser", "image": i["image"], "user": i["runs_as"]}, timeout=90)
+                ids[key] = r.get("user") or ""
+                job.log(f"{i['image']} runs as user {i['runs_as']}" + (f", number {ids[key]}" if ids[key] else f": {r.get('error') or 'not found'}"))
+            owner = ids[key] if re.fullmatch(r"[1-9]\d*:\d+", ids[key] or "") else ""
+        try:
+            top = (await host.run(f"p={q(i['path'])}; t=; while [ ! -e \"$p\" ]; do t=$p; p=$(dirname \"$p\"); done; printf %s \"$t\"", timeout=10)).out.strip()
+            r = await make_folder(i["path"], owner)
+            if not r.get("existed"):
+                if top.startswith("/") and top != "/":
+                    made_dirs.append(top)
+                job.log(f"Created folder {i['path']}" + (f" owned by user {r['owner']}" if r.get("owner") else " (owned by the signed-in user)"))
+        except HTTPError as e:
+            job.log(f"Couldn't create {i['path']} ({e.message if hasattr(e, 'message') else e}): Docker will create it, owned by root")
+    # ./folders next to the compose file, made just now when it was saved: handed to the user the service runs as
+    summ = chk.get("summary") or {}
+    made_rel = {m[2:] for m in sv.get("made") or [] if m.startswith("./")}
+    want = dict(summ.get("rel_owner") or {})
+    for rel, (img, spec) in (summ.get("rel_pending") or {}).items():
+        key = (img, spec)
+        if key not in ids:
+            r = await remote({"do": "imguser", "image": img, "user": spec}, timeout=90)
+            ids[key] = r.get("user") or ""
+            job.log(f"{img} runs as user {spec}" + (f", number {ids[key]}" if ids[key] else f": {r.get('error') or 'not found'}"))
+        want[rel] = ids[key]
+    for rel, owner in want.items():
+        if rel in made_rel and re.fullmatch(r"[1-9]\d*:\d+", owner or ""):
+            try:
+                await give_folder(posixpath.join(d, rel), owner)
+                job.log(f"Gave ./{rel} to user {owner}")
+            except HTTPError as e:
+                job.log(f"Couldn't give ./{rel} to user {owner}: {e.message if hasattr(e, 'message') else e}")
     # a rename: the old name gives up its containers and networks now (its volumes and folder stay), just before
     # the new name starts, so names, ports and bridges are free and the downtime is as short as it can be
     old_base = ""
@@ -1012,11 +1207,14 @@ async def do_deploy(job, name, yml, env, p, opts, old=None):
         if made:
             job.log(f"Kept volume{'s' if len(made) > 1 else ''} {', '.join(made)}: Pi Pilot never deletes a volume by itself. "
                     f"Deploying {name} again uses {'them' if len(made) > 1 else 'it'}.")
+        kept = await drop_new_dirs()
+        also = f" Kept {', '.join(kept)}: {'they hold' if len(kept) > 1 else 'it holds'} files the containers wrote." if kept else ""
         if await _tidy_dir(d, fname):
             job.log(f"Removed {d}")
-            return " Nothing this deploy made is left on the server; your file is still in the editor."
+            return (" Nothing this deploy made is left on the server; your file is still in the editor." if not kept and not made
+                    else " The containers and networks were removed again; your file is still in the editor." + also)
         job.log(f"Kept {d}: it holds files the containers wrote")
-        return f" The containers and networks were removed again. {d} is kept because it holds files the containers wrote."
+        return f" The containers and networks were removed again. {d} is kept because it holds files the containers wrote." + also
 
     code, tail = await stream_cmd(job, base + " up -d" + (" --remove-orphans" if opts["orphans"] else ""), on_up)
     if code != 0:
@@ -1078,7 +1276,9 @@ async def do_deploy(job, name, yml, env, p, opts, old=None):
         if bad_rows:
             x = bad_rows[0]
             lg = await host.run(base + f" logs --no-color --tail 12 {q(x.get('Service', ''))}", timeout=30)
-            said = [ln for ln in (lg.out + lg.err).strip().splitlines()[-12:] if ln.strip()]
+            # the container's own lines; Compose's warnings about the file (time="..." level=warning ...) are not its log
+            own = lambda t: [ln for ln in t.strip().splitlines() if ln.strip() and not re.match(r'^time="[^"]*" level=', ln)]
+            said = (own(lg.out) or own(lg.err))[-12:]
             for ln in said:
                 job.log("  " + ln)
             if x.get("Health") == "unhealthy":
@@ -1091,7 +1291,7 @@ async def do_deploy(job, name, yml, env, p, opts, old=None):
                 why = f"stopped ({x.get('Status', 'exited')})"
             last = _last_said(said)
             msg = f"{x.get('Service') or x.get('Name')} {why}. " + (f"Its last log line: \u201c{last}\u201d." if last else "It printed nothing to its log before stopping.")
-            if re.search(r"permission denied|read-only file system|operation not permitted", last, re.I):
+            if any(re.search(r"permission denied|read-only file system|operation not permitted|not writable|EACCES", ln, re.I) for ln in said):
                 msg += " It can't write where it needs to: check the folder's owner, the volume, or a :ro on the mount."
             if not p:
                 msg += await scrap_new()

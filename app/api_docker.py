@@ -240,72 +240,180 @@ async def _disk_free():
         return None
 
 
-async def unused_images(measure=False):
-    """Images no container uses, running or stopped: {id: {refs, size, age}}, and how many images there are.
-    With measure, also Docker's own figure for the space removing them gives back (shared layers counted once);
-    that part can take many seconds on a slow disk."""
-    # capped: on a slow disk `docker system df` can take a minute; without it the sizes are added up instead
-    df = "; echo ---; timeout 20 docker system df --format '{{json .}}' 2>/dev/null" if measure else ""
-    r = await host.run("docker ps -aq | xargs -r docker inspect -f '{{.Image}}'; echo ---; "
-                       "docker images --no-trunc --format '{{.ID}}\t{{.Repository}}:{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}'" + df,
-                       timeout=90, what="Scanning images")
-    parts = r.out.split("---\n")
-    if len(parts) < 2:
+BUILTIN_NETS = {"bridge", "host", "none", "docker_gwbridge", "ingress"}
+ANON_VOL_RX = re.compile(r"^[0-9a-f]{64}\Z")
+
+
+async def unused_all(measure=False):
+    """What no container uses, running or stopped: images, networks and volumes.
+    Networks and volumes named in a saved Pi Pilot deployment (~/pi-pilot/stacks) are marked kept: its next
+    deploy would need them. With measure, also Docker's figure for the space images give back, and each unused
+    volume's size (both capped in time: on a slow disk they can take a long while)."""
+    df = "; echo ===D; timeout 20 docker system df --format '{{json .}}' 2>/dev/null" if measure else ""
+    r = await host.run(
+        "echo ===C; docker ps -aq | xargs -r docker inspect -f "
+        "'{{.Image}}|{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}|{{range .Mounts}}{{if eq .Type \"volume\"}}{{.Name}} {{end}}{{end}}'; "
+        "echo ===I; docker images --no-trunc --format '{{.ID}}\t{{.Repository}}:{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}'; "
+        "echo ===N; ids=$(docker network ls -q); [ -n \"$ids\" ] && docker network inspect $ids || echo '[]'; "
+        "echo ===V; vs=$(docker volume ls -q); [ -n \"$vs\" ] && docker volume inspect $vs || echo '[]'; "
+        "echo ===S; for f in \"$HOME\"/pi-pilot/stacks/*/docker-compose.yml; do [ -f \"$f\" ] || continue; "
+        "echo \"@@ $(basename \"$(dirname \"$f\")\")\"; head -c 200000 \"$f\"; echo; done" + df,
+        timeout=90, what="Scanning Docker")
+    sec, cur = {}, None
+    for ln in r.out.split("\n"):
+        if ln.startswith("===") and len(ln) == 4:
+            cur = ln[3]; sec[cur] = []
+        elif cur:
+            sec[cur].append(ln)
+    if "I" not in sec or "V" not in sec:
         raise HTTPError(502, "Docker isn't answering: " + (r.err or r.out).strip()[:200])
-    used, ids, todo = set(parts[0].split()), set(), {}
-    for ln in parts[1].strip().splitlines():
+    used_img, used_net, used_vol = set(), set(), set()
+    for ln in sec.get("C", []):
+        p = (ln.split("|") + ["", "", ""])[:3]
+        if p[0]:
+            used_img.add(p[0])
+        used_net.update(p[1].split()); used_vol.update(p[2].split())
+    # saved deployments: name -> compose text, to tell which networks and volumes a later deploy needs
+    stacks, name = {}, None
+    for ln in sec.get("S", []):
+        if ln.startswith("@@ "):
+            name = ln[3:].strip(); stacks[name] = []
+        elif name:
+            stacks[name].append(ln)
+    stacks = {k: "\n".join(v) for k, v in stacks.items()}
+
+    def kept_by(obj_name, labels):
+        proj = (labels or {}).get("com.docker.compose.project")
+        if proj and proj in stacks:
+            return proj
+        for st, text in stacks.items():
+            if re.search(r"(?<![\w.-])" + re.escape(obj_name) + r"(?![\w.-])", text):
+                return st
+        return None
+
+    images, total_img = {}, set()
+    for ln in sec["I"]:
         iid, ref, size, age = (ln.split("\t") + ["", "", "", ""])[:4]
         if not iid:
             continue
-        ids.add(iid)
-        if iid not in used:
-            t = todo.setdefault(iid, {"refs": [], "size": size, "age": age})
+        total_img.add(iid)
+        if iid not in used_img:
+            t = images.setdefault(iid, {"refs": [], "size": size, "age": age})
             if ref and "<none>" not in ref:
                 t["refs"].append(ref)
+
+    def js(lines):
+        try:
+            return json.loads("\n".join(lines) or "[]")
+        except ValueError:
+            return []
+    nets, total_net = [], 0
+    for n in js(sec.get("N", [])):
+        nm = n.get("Name") or ""
+        if nm in BUILTIN_NETS or n.get("Ingress") or n.get("Scope") == "swarm":
+            continue
+        total_net += 1
+        if nm in used_net or (n.get("Containers") or {}):
+            continue
+        cfg = ((n.get("IPAM") or {}).get("Config") or [{}])
+        labels = n.get("Labels") or {}
+        proj = labels.get("com.docker.compose.project")
+        # a compose network is made again by its compose file; any other network named in a saved deployment isn't
+        keep = None if proj else kept_by(nm, labels)
+        nets.append({"name": nm, "driver": n.get("Driver") or "", "subnet": (cfg[0] or {}).get("Subnet") or "",
+                     "project": proj or "", "kept": keep or ""})
+    vols, total_vol = [], 0
+    for v in js(sec.get("V", [])):
+        nm = v.get("Name") or ""
+        total_vol += 1
+        if not nm or nm in used_vol:
+            continue
+        labels = v.get("Labels") or {}
+        vols.append({"name": nm, "anon": bool(ANON_VOL_RX.match(nm)) or "com.docker.volume.anonymous" in labels,
+                     "project": labels.get("com.docker.compose.project") or "", "created": (v.get("CreatedAt") or "")[:10],
+                     "kept": kept_by(nm, labels) or "", "mount": v.get("Mountpoint") or "", "driver": v.get("Driver") or ""})
     reclaim = None
-    for ln in (parts[2] if len(parts) > 2 else "").splitlines():
+    for ln in sec.get("D", []):
         try:
             d = json.loads(ln)
         except ValueError:
             continue
         if d.get("Type") == "Images":
             reclaim = d.get("Reclaimable")
-    return todo, len(ids), reclaim
+    if measure and vols:
+        local = [x for x in vols if x["driver"] == "local" and x["mount"].startswith("/")]
+        if local:
+            try:
+                rr = await host.run("timeout 20 du -sk -- " + " ".join(q(x["mount"]) for x in local) + " 2>/dev/null",
+                                    sudo=True, timeout=30, what="Measuring volumes")
+                sizes = {}
+                for ln in rr.out.splitlines():
+                    k, _, path = ln.partition("\t")
+                    if k.isdigit():
+                        sizes[path] = int(k) * 1024
+                for x in local:
+                    if x["mount"] in sizes:
+                        x["bytes"] = sizes[x["mount"]]
+            except HostError:
+                pass       # sizes are a nicety: the list works without them
+    return {"images": images, "img_total": len(total_img), "img_reclaim": reclaim,
+            "networks": nets, "net_total": total_net, "volumes": vols, "vol_total": total_vol}
 
 
-async def prune_images(job):
-    """Delete every image no container uses (running or stopped), one at a time, so the page shows progress."""
-    job.set(stage="Finding unused images", done=0, total=0)
-    todo, _, _ = await unused_images()
-    if not todo:
-        job.log("Nothing to remove: every image is used by a container.")
-        job.set(stage="Nothing to remove", done=0, total=0)
-        return {"removed": 0, "failed": 0, "freed": "0 B"}
-    before = await _disk_free()
-    n, removed, failed = len(todo), 0, 0
-    job.log(f"{n} unused image{'s' if n != 1 else ''} to remove.")
-    for i, (iid, t) in enumerate(todo.items(), 1):
-        name = ", ".join(t["refs"]) or f"untagged {iid.split(':')[-1][:12]}"
-        job.set(stage=f"Removing {i} of {n}: {name}", done=i - 1, total=n)
-        t0 = time.monotonic()
-        # by name when it has names (an image with two names can't be removed by its ID without forcing), else by ID
-        targets = " ".join(q(x) for x in t["refs"]) or q(iid)
-        rr = await host.run(f"docker rmi {targets} 2>&1", timeout=900, what=f"Removing {name}")
-        took = time.monotonic() - t0
-        if rr.ok:
-            removed += 1
-            job.log(f"Removed {name} ({t['size']}) in {took:.0f} s" if took >= 2 else f"Removed {name} ({t['size']})")
-        else:
-            failed += 1
-            job.log(f"Kept {name}: {(rr.out or rr.err).strip().splitlines()[-1][:200] if (rr.out or rr.err).strip() else 'docker said no'}")
-    job.set(stage="Tidying up", done=n, total=n)
-    await host.run("docker image prune -f >/dev/null 2>&1", timeout=300)
-    after = await _disk_free()
-    freed = max(0.0, after - before) if before is not None and after is not None else 0.0
-    summary = f"Removed {removed} of {n} image{'s' if n != 1 else ''}, freed {_human(freed)}" + (f"; {failed} kept" if failed else "")
-    job.log(summary)
-    job.set(stage=summary, done=n, total=n)
-    return {"removed": removed, "failed": failed, "freed": _human(freed)}
+def _cleanup_job(pick):
+    """A background job removing what was ticked, re-checked against a fresh scan first: anything put back into
+    use since the popup was opened, or kept for a saved deployment, is left alone."""
+    async def run(job):
+        job.set(stage="Checking again", done=0, total=0)
+        u = await unused_all()
+        imgs = [(k, t) for k, t in u["images"].items() if k in pick["images"]]
+        nets = [x for x in u["networks"] if x["name"] in pick["networks"] and not x["kept"]]
+        vols = [x for x in u["volumes"] if x["name"] in pick["volumes"] and not x["kept"]]
+        skipped = len(pick["images"]) + len(pick["networks"]) + len(pick["volumes"]) - len(imgs) - len(nets) - len(vols)
+        n = len(imgs) + len(nets) + len(vols)
+        if skipped:
+            job.log(f"{skipped} item{'s' if skipped != 1 else ''} left alone: in use again, or needed by a saved deployment.")
+        if not n:
+            job.set(stage="Nothing to remove", done=0, total=0)
+            return {"removed": 0, "failed": 0, "freed": "0 B"}
+        before = await _disk_free()
+        i, removed, failed = 0, 0, 0
+
+        async def rm(kind, label, cmd, size=""):
+            nonlocal i, removed, failed
+            i += 1
+            job.set(stage=f"Removing {i} of {n}: {label}", done=i - 1, total=n)
+            t0 = time.monotonic()
+            rr = await host.run(cmd + " 2>&1", timeout=900, what=f"Removing {label}")
+            took = time.monotonic() - t0
+            extra = f" ({size})" if size else ""
+            if rr.ok:
+                removed += 1
+                job.log(f"Removed {kind} {label}{extra}" + (f" in {took:.0f} s" if took >= 2 else ""))
+            else:
+                failed += 1
+                msg = (rr.out or rr.err).strip()
+                job.log(f"Kept {kind} {label}: {msg.splitlines()[-1][:200] if msg else 'docker said no'}")
+
+        for iid, t in imgs:
+            # by name when it has names (an image with two names can't be removed by its ID without forcing), else by ID
+            await rm("image", ", ".join(t["refs"]) or f"untagged {iid.split(':')[-1][:12]}",
+                     "docker rmi " + (" ".join(q(x) for x in t["refs"]) or q(iid)), t["size"])
+        for x in nets:
+            await rm("network", x["name"], "docker network rm " + q(x["name"]))
+        for x in vols:
+            await rm("volume", x["name"] if not x["anon"] else x["name"][:12] + "… (no name)", "docker volume rm " + q(x["name"]),
+                     _human(x["bytes"]) if "bytes" in x else "")
+        job.set(stage="Tidying up", done=n, total=n)
+        if imgs and len(imgs) == len(u["images"]):     # every unused image was ticked: dangling layers can go too
+            await host.run("docker image prune -f >/dev/null 2>&1", timeout=300)
+        after = await _disk_free()
+        freed = max(0.0, after - before) if before is not None and after is not None else 0.0
+        summary = f"Removed {removed} of {n} item{'s' if n != 1 else ''}, freed {_human(freed)}" + (f"; {failed} kept" if failed else "")
+        job.log(summary)
+        job.set(stage=summary, done=n, total=n)
+        return {"removed": removed, "failed": failed, "freed": _human(freed)}
+    return run
 
 
 def register(app):
@@ -519,25 +627,50 @@ def register(app):
 
     @app.route("GET", "/api/images/unused")
     async def unused(req):
-        """The broom's scan: which images no container uses, and how much space removing them gives back."""
-        todo, total, reclaim = await unused_images(measure=True)
-        imgs = [{"id": iid.split(":")[-1][:12], "names": t["refs"], "b": _bytes(t["size"]), "age": t["age"]} for iid, t in todo.items()]
+        """The broom's scan: images, networks and volumes no container uses, and how much space they take."""
+        u = await unused_all(measure=True)
+        imgs = [{"key": iid, "id": iid.split(":")[-1][:12], "names": t["refs"], "b": _bytes(t["size"]), "age": t["age"]}
+                for iid, t in u["images"].items()]
         imgs.sort(key=lambda x: -x["b"])
         sizes = sum(x["b"] for x in imgs)
         for x in imgs:
             x["size"] = _human(x.pop("b"))
         # Docker's figure counts layers shared with images in use only once; without it, the sizes added up (at most)
+        reclaim = u["img_reclaim"]
         free = _human(_bytes(reclaim)) if reclaim else (_human(sizes) if imgs else "0 B")
-        return json_response({"images": imgs, "total": total, "in_use": total - len(imgs), "free": free, "exact": bool(reclaim),
+        vols = []
+        for x in u["volumes"]:
+            vols.append({"name": x["name"], "anon": x["anon"], "project": x["project"], "created": x["created"],
+                         "kept": x["kept"], "size": _human(x["bytes"]) if "bytes" in x else "", "b": x.get("bytes")})
+        vols.sort(key=lambda x: (bool(x["kept"]), -(x["b"] or 0), x["name"]))
+        return json_response({"images": imgs, "total": u["img_total"], "in_use": u["img_total"] - len(imgs), "free": free, "exact": bool(reclaim),
+                              "networks": sorted(u["networks"], key=lambda x: (bool(x["kept"]), x["name"])), "net_total": u["net_total"],
+                              "volumes": vols, "vol_total": u["vol_total"],
                               "busy": bool(any(jobs.running(k) for k in ("autoupdate", "compose", "pull", "recreate", "prune")))})
 
     @app.route("POST", "/api/images/prune")
     async def prune(req):
-        # A background job, one image at a time with progress: on a slow disk a big image takes minutes to delete.
-        # a download or recreate in progress has images no container uses yet: removing them would undo it
-        if any(jobs.running(k) for k in ("autoupdate", "compose", "pull", "recreate")):
-            raise HTTPError(409, "An update, download or deployment is running on this server. Wait for it to finish, then try again.")
-        job = jobs.start("prune", "Remove Unused Images", prune_images)
+        # A background job, one item at a time with progress: on a slow disk a big image takes minutes to delete.
+        # a download, recreate or deployment in progress has images, networks and volumes no container uses yet
+        if any(jobs.running(k) for k in ("autoupdate", "compose", "pull", "recreate", "prune")):
+            raise HTTPError(409, "An update, download, deployment or clean-up is running on this server. Wait for it to finish, then try again.")
+        b = await req.json()
+        if not isinstance(b, dict):
+            raise HTTPError(400, "Bad request")
+
+        def names(key, rx):
+            v = b.get(key) or []
+            if not isinstance(v, list) or len(v) > 2000 or not all(isinstance(x, str) and rx.match(x) for x in v):
+                raise HTTPError(400, f"Bad {key} list")
+            return set(v)
+        pick = {"images": names("images", re.compile(r"^sha256:[0-9a-f]{64}\Z")),
+                "networks": names("networks", NAME_RX), "volumes": names("volumes", NAME_RX)}
+        if not any(pick.values()):
+            raise HTTPError(400, "Nothing was ticked")
+        # volumes hold data: the page asks a second time, with DELETE typed, and so must every other caller
+        if pick["volumes"] and b.get("confirm") != "DELETE":
+            raise HTTPError(400, "Deleting volumes needs a second confirmation: send confirm \"DELETE\"")
+        job = jobs.start("prune", "Clean Up Docker", _cleanup_job(pick))
         return json_response({"job": job.id})
 
     # ---------------- networks ----------------

@@ -144,12 +144,12 @@ window.PP_HELP = [
         "The small badge beside the image name shows whether the image is up to date (see [[containers-images|Images And Updates]]).",
         "Click a heading to sort; drag a heading's edge to resize the column; right-click a heading to reset the widths."] },
       { h: "Buttons Above The List" },
-      { img: "ct-toolbar.webp", cap: "Deploy on the left; on the right the server's Docker version, then Auto-Update, Check For Updates, Pull Latest Images and Remove Unused Images." },
+      { img: "ct-toolbar.webp", cap: "Deploy on the left; on the right the server's Docker version, then Auto-Update, Check For Updates, Pull Latest Images and Clean Up." },
       { list: [
         "**Deploy**: start new containers from a compose file ([[compose|Deploying With Compose]]).",
         "**Spinning count** (only while something runs): deployments running in the background. Click to reopen one.",
         "**Lightning button**: [[autoupdate|Automatic Updates]]. The number counts containers with it turned on.",
-        "**Round arrows**: check every image's registry for a newer image. **Down arrow**: download the newest images. **Broom**: remove image versions nothing uses."] },
+        "**Round arrows**: check every image's registry for a newer image. **Down arrow**: download the newest images. **Broom**: clean up images, networks and volumes nothing uses."] },
       { h: "Everyday Actions" },
       { list: [
         "**Start, Stop, Restart, Pause** from the row's buttons. Stop and Restart ask first.",
@@ -210,7 +210,11 @@ window.PP_HELP = [
         "**Check For Updates** (the round arrows) asks each image's registry. It downloads nothing.",
         "**Pull Latest Images** (the down arrow) downloads the newest image for every container. Running containers keep their current image until they are recreated.",
         "**Recreate With Latest Image** (right-click) swaps one container onto the new image with the same settings.",
-        "**Remove Unused Images** (the broom) first scans the server: it lists the images no container uses, running or stopped, and how much space removing them gives back. If there are none it simply says all images are in use. Otherwise it asks before deleting, then removes them in the background one at a time, so you can carry on working and see each one go and how much was freed."] },
+        "**Clean Up** (the broom) scans the server for **images, networks and volumes** no container uses, running or stopped, and shows a line for each as it checks. If nothing is unused it simply says everything is in use.",
+        "Otherwise it lists them in three groups with a tick box each, and how much space they take. **Images** and **networks** start ticked: an image can be downloaded again, and Compose makes its networks again on the next deploy.",
+        "**Volumes hold data**, so none is ticked for you. Tick each one you want gone: its row turns red with **Can't be undone**, and the button says how many volumes it will delete. Clicking it opens a **second step** that lists those volumes again and needs **DELETE** typed before anything is removed.",
+        "A network or volume named in a **saved Pi Pilot deployment** is shown as **Kept For** that deployment and can't be ticked: its next deploy needs it.",
+        "Removal runs in the background one item at a time, so you can carry on working. Each item is checked again first, and anything put back into use meanwhile is left alone."] },
       { tip: "Downloads show real progress, both while downloading and while unpacking, so big images never look stuck." },
       { tip: "To do all of this by itself, see [[autoupdate|Automatic Updates]]." },
     ] },
@@ -230,7 +234,16 @@ window.PP_HELP = [
       { list: [
         "Click a problem to jump to its line in the editor.",
         "Many have a one-click fix, such as **Create The Folder**, **Use 8081 Instead** for a busy port, or **Write $ As $$**.",
-        "Fix the rest in the editor and click **Check** again."] },
+        "Fix the rest in the editor and click **Check** again.",
+        "An image with **no version for this server's processor** (for example an Intel-only image on a Raspberry Pi) is caught here, with the processors it does support, instead of failing halfway through the download.",
+        "**Disk space** is checked too: the download sizes of the new images, unpacked, against the server's free space, so a deploy can't fill the disk and stop your other apps."] },
+      { h: "Folders And Permissions" },
+      { list: [
+        "**Missing folders** are only a warning: Pi Pilot creates them when you deploy, using sudo where the parent needs admin rights. Docker would create them owned by root, which many apps can't write to.",
+        "Each folder is created **owned by the user the container runs as**: its `user:` line, its **PUID** and **PGID** for LinuxServer-style images, or else the user the **image itself** sets (Grafana runs as 472, Prometheus as `nobody`). A user name is looked up in the image after it's downloaded, without running it. With none of these, the folder is owned by your server user.",
+        "An existing folder the container's user **can't write to** is flagged. If it's empty, **Give It To User** hands it over in one click. If it already has files, **Give It And Its Files To User** does it only after you confirm, since other apps may use those files; or run the `chown` command shown.",
+        "Folders next to the compose file (`./data`) are handed to the container's user the same way when you deploy.",
+        "Pi Pilot reads each image's own data folders. If a mount points **next to** one instead of at it, such as `/backup` where the image uses `/backups`, you get a warning with a one-click fix. Otherwise the data would land in an unnamed Docker volume and be easy to lose."] },
       { h: "If A Volume Already Exists" },
       { img: "compose-volume.webp", cap: "The file names a volume that is already on the server, for example one a Portainer stack made. Pi Pilot asks before using it." },
       { list: [
@@ -255,7 +268,8 @@ window.PP_HELP = [
       { h: "Good To Know" },
       { list: [
         "Containers without a health check are watched for a short while instead: if they keep running, the deploy counts as done.",
-        "If a new deployment fails, the containers and networks it created are removed again. Volumes and data folders are always kept, so trying again finds your data where it was.",
+        "If a new deployment fails, at any step (a download included), what it created is removed again: containers, networks, its saved compose file and the folders it made, if they are still empty. Volumes and folders with data in them are always kept, so trying again finds your data where it was.",
+        "A folder left by an older failed try, holding only Pi Pilot's saved compose file, shows **Replace It** in the check instead of blocking the name.",
         "Big images can take a while: click **Run In Background** and carry on. The spinning count beside **Deploy** reopens it.",
         "Pi Pilot keeps your compose file exactly as you wrote it, and puts its tags in a second file, `pi-pilot.labels.yml`.",
         "The editor colours the file as you type, and the **copy button** above it copies the whole file, also when you are only viewing one (such as a Portainer stack's)."] },
@@ -267,7 +281,7 @@ window.PP_HELP = [
       { p: "Pi Pilot reuses the app lists the self-hosting community already keeps for Portainer. It invents nothing: a template becomes an ordinary compose file in the [[compose|Compose window]], where you read it, **Check** it and **Deploy** it as usual." },
       { features: [
         ["chip", "Lists That Suit The Server", "A Raspberry Pi gets ARM lists such as pi-hosted; a PC or cloud server gets x86 lists such as Portainer's and Lissy93's. LinuxServer.io shows on both."],
-        ["download", "Always Current", "Lists are downloaded from their own repositories and checked once a day; a list is downloaded again only when it changed. Icons are kept, so the gallery opens quickly."],
+        ["download", "Kept Ready In The Background", "Once any server has Docker, Pi Pilot keeps the lists that suit your servers and all their icons on disk, checked every 6 hours. A list is downloaded again only when it changed, so the gallery opens at once, even when a list's website is down."],
         ["box", "Containers And Stacks", "One-container apps are written as a compose file; stack apps bring their own compose file from GitHub."],
         ["drive", "Your Data Folder", "App data goes in /data/<name>/, never in Portainer's own folder. Change the folder under App Settings → Containers."],
         ["check", "Checked Before It Runs", "Nothing starts until the Check passes and you click Deploy, exactly as with your own files."],
@@ -294,7 +308,8 @@ window.PP_HELP = [
       { h: "Good To Know" },
       { list: [
         "**Refresh** (the circular arrow) downloads every list again straight away.",
-        "Lists and logos are kept on the Pi Pilot server, so the gallery opens quickly the next time.",
+        "Lists and icons are kept on the Pi Pilot server and checked in the background every 6 hours, only while a server has Docker. Icons no list uses are removed; an icon that can't be downloaded is tried again after a week.",
+        "**App Settings → Containers → Kept Ready** shows how many lists and icons are on disk and their size. **Check Now** checks them straight away.",
         "Swarm stacks in a list are left out: Pi Pilot doesn't manage Swarm.",
         "The lists are made by their communities. Read what an app does, and its notes, before you deploy it."] },
       { h: "Thanks To" },
@@ -449,7 +464,7 @@ window.PP_HELP = [
       { list: [
         "Every mounted drive with used and free space.",
         "**Scan Folders** finds what takes the space.",
-        "**Clean Up** frees space from caches, old logs and unused Docker data, after showing how much.",
+        "**Clean Up** frees space from caches, old logs and unused Docker data, after showing how much. For unused Docker images, networks and volumes one by one, use the broom on [[containers-images|Containers]].",
         "**Drive Health** reads SMART data where the drive reports it. **Test Drive Speed** measures read and write speed."] },
     ] },
   { id: "backup", group: "Manage", icon: "archive", title: "Backup And Restore",
@@ -590,6 +605,7 @@ window.PP_HELP = [
     sum: "Everything about containers that is the same on every server: update notifications, template lists and the data folder.",
     blocks: [
       { img: "settings-containers.webp", cap: "App Settings → Containers: update notifications, template lists, your own templates and the data folder." },
+      { tip: "This section shows only when at least one of your servers has Docker. Pi Pilot learns that when you add a server and each time it connects; with no Docker anywhere, nothing here applies and template lists aren't downloaded." },
       { p: "This section shows once a server has Docker." },
       { h: "Notifications" },
       { p: "**Automatic Container Updates** sends one message per update run and server by **Email**, **Telegram** or both, even when Pi Pilot updates itself; a retry that works sends its own. **All Servers** limits it to some servers. Which outcomes count (updated, failed, update waiting) is set per container in [[autoupdate|Automatic Updates]]." },

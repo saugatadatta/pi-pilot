@@ -627,33 +627,105 @@ function renderPull(its, info) {
 }
 $("#btnPull").onclick = () => startPull();
 $("#btnUpd").onclick = () => loadImgUpd(true);
-// The broom: scan first (with an animation: measuring can take a while on a slow disk), then either list what
-// would go and ask, or say everything is in use.
+// The broom: scan images, networks and volumes no container uses (with an animation: measuring can take a
+// while on a slow disk), then list them grouped, with a tick box each. Images and networks start ticked; volumes
+// hold data, so each one is ticked by hand, and turns red with a can't-undo warning when it is.
+const CLEAN_KINDS = [["images", "Images", "box"], ["networks", "Networks", "route"], ["volumes", "Volumes", "drive"]];
 $("#btnPrune").onclick = async () => {
   if (CT.pull) return toast("Wait for the image download to finish first", "bad");
-  dlg({ title: "Remove Unused Images", ok: "", cancel: "Cancel",
-    html: `<div class="scanbox">${ico("broom", "ico scanico")}<b>Scanning images…</b><small>Looking for images no container uses, and how much space they take.</small><div class="scanbar"><i></i></div></div>` });
+  dlg({ title: "Clean Up Docker", ok: "", cancel: "Cancel", wide: true,
+    html: `<div class="cscan">
+      <div class="cs-head">${ico("broom", "ico cs-broom")}<div><b id="csTitle">Scanning Docker…</b><small>Images, networks and volumes no container uses, running or stopped.</small></div></div>
+      <div class="cs-cards">${CLEAN_KINDS.map(([k, label, icon]) => `<div class="cs-card" data-sl="${k}"><div class="cs-ring">${ico(icon)}</div><b>${label}</b><em>Scanning…</em></div>`).join("")}</div>
+      <div class="cs-bar"><i></i></div></div>` });
   let u;
   try { u = await api("/api/images/unused"); }
-  catch (e) { dlgUpdate({ html: `<div class="scanbox">${ico("alert", "ico scanico bad")}<b>Couldn't scan the images</b><small>${esc(e.message)}</small></div>`, cancel: "Close" }); return; }
-  const n = u.images.length;
-  if (!n) {
-    dlgUpdate({ cancel: "Close", html: `<div class="scanbox">${ico("check", "ico scanico ok")}<b>All images are in use</b><small>${u.total} image${u.total === 1 ? "" : "s"}, each used by a container. Nothing to clean up.</small></div>` });
+  catch (e) { dlgUpdate({ html: `<div class="scanbox">${ico("alert", "ico scanico bad")}<b>Couldn't scan Docker</b><small>${esc(e.message)}</small></div>`, cancel: "Close" }); return; }
+  const free = { images: u.images, networks: u.networks.filter(x => !x.kept), volumes: u.volumes.filter(x => !x.kept) };
+  // count off each line in turn, so the result reads as three finished checks rather than a jump
+  for (const [k] of CLEAN_KINDS) {
+    const el = $(`#dBody [data-sl="${k}"]`); if (!el) return;       // closed meanwhile
+    const n = free[k].length, kept = u[k].length - n;
+    el.classList.add(n ? "found" : "clean");
+    el.querySelector("em").innerHTML = n ? `<strong>${n}</strong>unused${kept ? ` · ${kept} kept` : ""}` : `${ico("check")}${kept ? `${kept} kept` : "All in use"}`;
+    await new Promise(r => setTimeout(r, 300));
+  }
+  const tt = $("#csTitle"); if (tt) { tt.textContent = "Scan Complete"; tt.closest(".cscan").classList.add("done"); }
+  await new Promise(r => setTimeout(r, 700));
+  if (!$("#dBody [data-sl]")) return;
+  const total = free.images.length + free.networks.length + free.volumes.length;
+  if (!total && !u.networks.length && !u.volumes.length) {
+    dlgUpdate({ cancel: "Close", html: `<div class="scanbox">${ico("check", "ico scanico ok")}<b>Everything is in use</b><small>${u.total} image${u.total === 1 ? "" : "s"}, ${u.net_total} network${u.net_total === 1 ? "" : "s"} and ${u.vol_total} volume${u.vol_total === 1 ? "" : "s"}, each used by a container. Nothing to clean up.</small></div>` });
     return;
   }
-  const rows = u.images.map(i => `<div class="unrow"><span><b>${esc(i.names.length ? i.names.join(", ") : "Untagged")}</b><code>${esc(i.id)}</code></span><span class="unage">${esc(i.age || "")}</span><span class="unsize">${esc(i.size)}</span></div>`).join("");
-  dlgUpdate({ ok: `Remove ${n} Image${n === 1 ? "" : "s"}`, cls: "btn danger", cancel: "Cancel",
-    html: `<div class="unhead"><div><b>${n}</b><small>Unused Image${n === 1 ? "" : "s"}</small></div><div><b>${esc(u.free)}</b><small>${u.exact ? "Can Be Recovered" : "Up To This Recovered"}</small></div><div><b>${u.in_use}</b><small>In Use, Kept</small></div></div>
-      <div class="unlist">${rows}</div>
-      <p class="muted small">No container uses these, running or stopped. An old version can be downloaded again if needed. Removal runs in the background, one image at a time.</p>
+  const volB = free.volumes.reduce((a, x) => a + (x.b || 0), 0), volSome = free.volumes.some(x => x.b == null);
+  const keptTag = x => x.kept ? `<span class="unkept" data-tip="Named in the saved deployment ${esc(x.kept)}: its next deploy needs it, so it is kept.">${ico("lock")}Kept for ${esc(x.kept)}</span>` : "";
+  const row = (k, val, on, main, sub, age, size, extra = "", kept = "") => `<label class="unrow sel ${k === "volumes" ? "vol" : ""} ${kept ? "kept" : ""}">
+      <input type="checkbox" class="ck" data-k="${k}" value="${esc(val)}" ${on && !kept ? "checked" : ""} ${kept ? "disabled" : ""}>
+      <span><b>${main}</b><code>${sub}</code>${extra}</span><span class="unage">${age}</span><span class="unsize">${size}</span>
+      ${k === "volumes" && !kept ? `<i class="irrev">${ico("alert")}Can't be undone: the data in this volume is deleted.</i>` : ""}</label>`;
+  const grp = (k, label, hint, items, on, body) => items.length ? `<section class="ungrp" data-g="${k}">
+      <label class="unghead"><input type="checkbox" class="ck" data-all="${k}" ${on && items.some(x => !x.kept) ? "checked" : ""} ${items.every(x => x.kept) ? "disabled" : ""}><b>${label}</b><small>${hint}</small></label>${body}</section>` : "";
+  const imgs = grp("images", "Images", "Can be downloaded again", u.images, true,
+    u.images.map(i => row("images", i.key, true, esc(i.names.length ? i.names.join(", ") : "Untagged"), esc(i.id), esc(i.age || ""), esc(i.size))).join(""));
+  const nets = grp("networks", "Networks", "Compose makes its networks again on the next deploy", u.networks, true,
+    u.networks.map(n => row("networks", n.name, true, esc(n.name), esc([n.driver, n.subnet].filter(Boolean).join(" · ") || "network"), n.project ? `from ${esc(n.project)}` : "", "", keptTag(n), n.kept)).join(""));
+  const vols = grp("volumes", "Volumes", "Hold data · tick each one yourself", u.volumes, false,
+    u.volumes.map(v => row("volumes", v.name, false, v.anon ? `${esc(v.name.slice(0, 12))}… <span class="muted">(no name)</span>` : esc(v.name),
+      esc(v.project ? `from deployment ${v.project}` : v.created ? `created ${v.created}` : "volume"), v.project && v.created ? esc(v.created) : "", esc(v.size || "–"), keptTag(v), v.kept)).join(""));
+  const tile = (n, label, extra) => `<div><b>${n}</b><small>${label}${extra ? ` · ${extra}` : ""}</small></div>`;
+  dlgUpdate({ ok: "Remove", cls: "btn danger", cancel: "Cancel",
+    html: `<div class="unhead">${tile(free.images.length, `Unused Image${free.images.length === 1 ? "" : "s"}`, free.images.length ? `${esc(u.free)}${u.exact ? "" : " at most"}` : "")}${tile(free.networks.length, `Unused Network${free.networks.length === 1 ? "" : "s"}`, "")}${tile(free.volumes.length, `Unused Volume${free.volumes.length === 1 ? "" : "s"}`, free.volumes.length && volB ? `${volSome ? "over " : ""}${fmt.bytes(volB)}` : "")}</div>
+      <div class="unlist grouped">${imgs}${nets}${vols}</div>
+      <p class="muted small">Nothing here is used by a container, running or stopped. Removal runs in the background, one item at a time; anything put back into use meanwhile is left alone.</p>
       ${u.busy ? `<p class="bad small">An update, download or deployment is running on this server: wait for it to finish first.</p>` : ""}`,
-    run: async () => {
-      const d = await api("/api/images/prune", {});
-      jobBox($("#pull"), d.job, { title: "Remove Unused Images", keep: 10,
-        pct: p => p.total ? (p.done / p.total) * 100 : null, status: p => p.stage || "",
-        onDone: x => toast(x.state === "ok" ? `${x.result?.removed ?? 0} removed, ${x.result?.freed || "0 B"} freed` : `Remove images ${x.state}`, x.state === "ok" ? "ok" : "bad") });
+    run: async body => {
+      const pick = { images: [], networks: [], volumes: [] };
+      body.querySelectorAll("input[data-k]:checked").forEach(c => pick[c.dataset.k].push(c.value));
+      if (pick.volumes.length) return cleanVolConfirm(pick, u.volumes);
+      await cleanStart(pick);
     } });
+  const body = $("#dBody"), okb = $("#dOk");
+  const recount = () => {
+    if (!body.querySelector("input[data-k]")) return;     // on the volume step now: nothing to count
+    const on = [...body.querySelectorAll("input[data-k]:checked")], nv = on.filter(c => c.dataset.k === "volumes").length;
+    okb.disabled = !on.length;
+    okb.textContent = on.length ? `Remove ${on.length} Item${on.length === 1 ? "" : "s"}${nv ? ` (${nv} Volume${nv === 1 ? "" : "s"})` : ""}` : "Nothing Ticked";
+    body.querySelectorAll("[data-all]").forEach(a => {
+      const box = [...body.querySelectorAll(`input[data-k="${a.dataset.all}"]:not(:disabled)`)], n = box.filter(c => c.checked).length;
+      a.checked = !!box.length && n === box.length; a.indeterminate = n > 0 && n < box.length;
+    });
+  };
+  body.addEventListener("change", e => {
+    const all = e.target.dataset.all;
+    if (all) body.querySelectorAll(`input[data-k="${all}"]:not(:disabled)`).forEach(c => { c.checked = e.target.checked; });
+    recount();
+  });
+  recount();
 };
+// Removing volumes deletes data for good: after the list, a second step names each volume and needs DELETE typed.
+function cleanVolConfirm(pick, vols) {
+  const n = pick.volumes.length, byName = Object.fromEntries(vols.map(v => [v.name, v]));
+  const other = [pick.images.length && `${pick.images.length} image${pick.images.length === 1 ? "" : "s"}`, pick.networks.length && `${pick.networks.length} network${pick.networks.length === 1 ? "" : "s"}`].filter(Boolean);
+  dlgUpdate({ ok: `Delete ${n} Volume${n === 1 ? "" : "s"}`, cls: "btn danger", cancel: "Cancel",
+    html: `<div class="vconf">
+      <div class="vc-head">${ico("alert", "ico")}<div><b>Delete ${n} volume${n === 1 ? "" : "s"} for good?</b><small>The data inside is erased. This can't be undone, and Pi Pilot keeps no copy.</small></div></div>
+      <div class="vc-list">${pick.volumes.map(nm => { const v = byName[nm] || {}; return `<div>${ico("drive")}<span>${v.anon ? `${esc(nm.slice(0, 12))}… <em>(no name)</em>` : esc(nm)}</span><b>${esc(v.size || "")}</b></div>`; }).join("")}</div>
+      ${other.length ? `<p class="muted small">Also removing ${other.join(" and ")}.</p>` : ""}
+      <label class="field vc-type"><span>To delete ${n === 1 ? "this volume" : `these ${n} volumes`}, type <b class="mono">DELETE</b></span><input class="search plainin mono" id="vcType" autocomplete="off" spellcheck="false"></label></div>`,
+    run: async () => { await cleanStart({ ...pick, confirm: "DELETE" }); } });
+  const ok = $("#dOk"), inp = $("#vcType");
+  ok.disabled = true;
+  inp.oninput = () => { ok.disabled = inp.value.trim() !== "DELETE"; };
+  setTimeout(() => inp.focus(), 30);
+  return DLG_KEEP;
+}
+async function cleanStart(pick) {
+  const d = await api("/api/images/prune", pick);
+  jobBox($("#pull"), d.job, { title: "Clean Up Docker", keep: 10,
+    pct: p => p.total ? (p.done / p.total) * 100 : null, status: p => p.stage || "",
+    onDone: x => toast(x.state === "ok" ? `${x.result?.removed ?? 0} removed, ${x.result?.freed || "0 B"} freed` : `Clean up ${x.state}`, x.state === "ok" ? "ok" : "bad") });
+}
 onLive(() => { if (current === "containers" && !menu.classList.contains("on") && CT.list.length) { const scroll = $("#ctBody").closest(".panel")?.scrollTop; renderCtsLiveCells(); void scroll; } });
 // Only the live numbers change each second; rebuilding the whole table would reset checkboxes and hover.
 function renderCtsLiveCells() {

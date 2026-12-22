@@ -88,6 +88,7 @@ async def main():
         s.jobs.on_finish.append(api_extra.job_done)
     servers.ON_ADD.append(lambda s: s.jobs.on_finish.append(api_extra.job_done))
     servers.registry.start_all()
+    templates.start()
     srv = await asyncio.start_server(app.handle, BIND, LISTEN, limit=1 << 20)
     log.info("Pi Pilot listening on %s:%s, managing %d server(s)", BIND, LISTEN, len(servers.registry.servers))
     # Docker stops a container with SIGTERM: finish at once and cleanly (exit 0), not by being killed

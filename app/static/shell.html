@@ -122,7 +122,8 @@
           <div class="ctsrcs" id="ctSrcs"></div>
           <div><span><b>Your Own Templates</b><small>Paste a template list in Portainer's format (version 2 or 3). It shows on every server that has Docker.</small></span><span class="btns"><span class="aside" id="ctCustomInfo">None</span><button class="btn" id="ctCustom">Paste Templates…</button></span></div>
           <div><span><b>Data Folder</b><small>Where apps from templates keep their data: this folder, then the deployment's name.</small></span><span class="mailin"><input class="search plainin mono" id="ctRoot" placeholder="/data" spellcheck="false" autocomplete="off" aria-label="Data folder"></span></div>
-          <div class="mailfoot"><span class="mailnote"><svg class="ico"><use href="#i-download"/></svg>Lists are downloaded when the gallery first opens on a server, then refreshed once a day in the background. A template only fills in the Compose window: nothing is deployed until you Check and Deploy.</span><span class="btns"><button class="btn primary" id="ctSave" disabled>Save</button></span></div>
+          <div><span><b>Kept Ready</b><small>For every server with Docker, Pi Pilot keeps the lists that suit it and all their icons on disk, checked every 6 hours in the background. An unchanged list is not downloaded again, and icons no list uses are removed.</small></span><span class="btns"><span class="aside" id="ctCache">Not yet</span><button class="btn" id="ctWarm">Check Now</button></span></div>
+          <div class="mailfoot"><span class="mailnote"><svg class="ico"><use href="#i-download"/></svg>The gallery opens from the copy kept on disk, so it works even when a list's website is down. A template only fills in the Compose window: nothing is deployed until you Check and Deploy.</span><span class="btns"><button class="btn primary" id="ctSave" disabled>Save</button></span></div>
         </div>
       </div>
 

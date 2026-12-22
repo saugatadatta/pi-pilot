@@ -83,6 +83,13 @@ p reboot_required "$(test -f /var/run/reboot-required && echo yes || echo no)"
         vp = " ".join(x for x in (d.get("vendor"), d.get("product")) if x and x.lower() not in ("to be filled by o.e.m.", "system product name"))
         d["model"] = vp or d.get("cpu") or "Linux Server"
     ic.update(t=time.time(), v=d)
+    # remember whether it has Docker, so App Settings knows after a restart before any tab is opened
+    import ctx
+    import servers
+    sv = ctx.current()
+    if sv is not None and sv.cfg.get("docker") is not d["has"]["docker"]:
+        sv.cfg["docker"] = d["has"]["docker"]
+        servers.registry.save()
     return d
 
 

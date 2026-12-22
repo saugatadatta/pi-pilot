@@ -316,13 +316,14 @@ function dlg({ title, html = "", ok = "OK", cls = "btn primary", cancel = "Cance
   setTimeout(() => ($("#dBody input:not([type=checkbox]):not([type=radio]), #dBody textarea") || $("#dCancel")).focus(), 30);
   return new Promise(res => { dlgResolve = res; });
 }
+const DLG_KEEP = Symbol("keep");   // returned by a dialog's run(): it drew a next step, so stay open
 function dlgClose(v) { $("#scrim").classList.remove("on"); const r = dlgResolve; dlgResolve = null; dlgRun = null; if (r) r(v); }
 $("#dCancel").onclick = () => dlgClose(false);
 $("#dOk").onclick = async () => {
   if (!dlgRun) return dlgClose(true);
   const b = $("#dOk"), err = $("#dBody .derr"), label = b.textContent;
   b.disabled = true; b.textContent = "Working…"; err.hidden = true;
-  try { const v = await dlgRun($("#dBody")); dlgClose(v === undefined ? true : v); }
+  try { const v = await dlgRun($("#dBody")); if (v === DLG_KEEP) return; dlgClose(v === undefined ? true : v); }
   catch (e) { err.textContent = e.message; err.hidden = false; b.disabled = false; b.textContent = label; }
 };
 $("#scrim").addEventListener("pointerdown", e => { if (e.target.id === "scrim" && !dlgRun) dlgClose(false); });

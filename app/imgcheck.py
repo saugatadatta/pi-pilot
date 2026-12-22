@@ -95,6 +95,75 @@ def _remote_digest(api, repo, tag):
     raise PermissionError("Needs a login")
 
 
+def _get_json(url, h, limit=4_000_000):
+    """GET a registry document. The login goes only to the registry itself: blobs redirect to a CDN that must not see it."""
+    r = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": h.get("Accept", "*/*")}, method="GET")
+    if h.get("Authorization"):
+        r.add_unredirected_header("Authorization", h["Authorization"])
+    with urllib.request.urlopen(r, timeout=12) as resp:
+        return json.loads(resp.read(limit) or b"{}")
+
+
+def image_volumes(ref, arch="amd64", variant=""):
+    """The VOLUME paths an image declares (where it keeps its data), from its registry; None when unreadable."""
+    c = image_config(ref, arch, variant)
+    return c["volumes"] if c else None
+
+
+def image_config(ref, arch="amd64", variant=""):
+    """What an image declares about itself, from its registry, for one processor: its VOLUME paths (where it keeps
+    its data) and the USER it runs as ("" for root). None when it can't be read. Costs one manifest GET (and one
+    more for a multi-arch list) plus the small config blob."""
+    p = parse_ref(ref)
+    if not p:
+        return None
+    api, repo, tag, _ = p
+    h = {"Accept": ACCEPT}
+
+    def get(url):
+        for attempt in range(2):
+            try:
+                return _get_json(url, h)
+            except urllib.error.HTTPError as e:
+                if e.code == 401 and attempt == 0:
+                    h["Authorization"] = "Bearer " + _token(e.headers.get("WWW-Authenticate", ""), repo)
+                    continue
+                raise
+    try:
+        m = get(f"https://{api}/v2/{repo}/manifests/{urllib.parse.quote(tag)}")
+        if m.get("manifests"):
+            def score(x):
+                pl = x.get("platform") or {}
+                if pl.get("os") not in (None, "linux") or pl.get("architecture") != arch:
+                    return -1
+                # 32-bit ARM: a v7 server can't run a v8-only build; a v6 build runs on v7
+                if arch == "arm" and variant and pl.get("variant") and pl.get("variant") > variant:
+                    return -1
+                return 2 if (pl.get("variant") or "") == variant else 1
+            best = max(m["manifests"], key=score, default=None)
+            if not best or score(best) < 0:
+                plats = sorted({"/".join(x for x in (pl.get("architecture"), pl.get("variant")) if x)
+                                for pl in ((y.get("platform") or {}) for y in m["manifests"])
+                                if pl.get("os") in (None, "linux") and pl.get("architecture") not in (None, "unknown")})
+                return {"volumes": [], "user": "", "arch_ok": False, "platforms": plats} if plats else None
+            h["Accept"] = ACCEPT
+            m = get(f"https://{api}/v2/{repo}/manifests/{best['digest']}")
+        dg = (m.get("config") or {}).get("digest")
+        if not dg:
+            return None
+        h["Accept"] = "*/*"
+        c = get(f"https://{api}/v2/{repo}/blobs/{dg}")
+        cf = c.get("config") or {}
+        a = c.get("architecture") or ""
+        # a single-processor image (no list): Docker would download it and then fail with "exec format error"
+        ok = not a or a == arch or (arch == "arm" and a == "arm")
+        return {"volumes": sorted((cf.get("Volumes") or {}).keys()), "user": str(cf.get("User") or ""), "arch_ok": ok,
+                "platforms": [] if ok else ["/".join(x for x in (a, c.get("variant")) if x)],
+                "size": sum(int(x.get("size") or 0) for x in m.get("layers") or [])}
+    except (urllib.error.URLError, OSError, ValueError, PermissionError, LookupError, KeyError, TypeError):
+        return None
+
+
 def lookup(ref):
     """(digest, None) or (None, reason) for one image reference."""
     p = parse_ref(ref)

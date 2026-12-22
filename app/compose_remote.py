@@ -456,6 +456,20 @@ def act_check(a):
             issues.append({"code": "name_taken", "kind": "bad"})
         # ports
         seen = {}
+        # every host port this file publishes, and the ones already suggested: a suggestion must clash with neither
+        # (two busy ports, 80 and 443, would otherwise both be offered 8000)
+        avoid = set()
+        for s in services.values():
+            if s.get("network_mode") != "host":
+                for p in s.get("ports") or []:
+                    pub = str(p.get("published") or "")
+                    if pub[:1].isdigit():
+                        avoid.update(range(int(pub.split("-")[0]), int(pub.split("-")[-1]) + 1))
+        def offer(port):
+            f = _free(port, cts, listen, avoid)
+            if f:
+                avoid.add(f)
+            return f
         for sn, s in services.items():
             if s.get("network_mode") == "host":
                 continue
@@ -472,9 +486,9 @@ def act_check(a):
                     seen[key] = sn
                     owner = next((c for c in cts if key in c["ports"] and not mine(c["project"])), None)
                     if owner:
-                        issues.append({"code": "port", "kind": "bad", "svc": sn, "port": port, "proto": proto, "owner": owner["name"], "free": _free(port, cts, listen)})
+                        issues.append({"code": "port", "kind": "bad", "svc": sn, "port": port, "proto": proto, "owner": owner["name"], "free": offer(port)})
                     elif key in listen and not any(key in c["ports"] and mine(c["project"]) for c in cts):
-                        issues.append({"code": "port", "kind": "bad", "svc": sn, "port": port, "proto": proto, "owner": "", "free": _free(port, cts, listen)})
+                        issues.append({"code": "port", "kind": "bad", "svc": sn, "port": port, "proto": proto, "owner": "", "free": offer(port)})
         # container names
         for sn, s in services.items():
             cn = s.get("container_name")
@@ -539,23 +553,96 @@ def act_check(a):
                 if filey:
                     issues.append({"code": "file_missing", "kind": "warn", "svc": sn, "path": src, "local": False})
                 elif not makes:
-                    issues.append({"code": "dir_needed", "kind": "bad", "svc": sn, "path": src, "sudo": sudo})
+                    issues.append({"code": "dir_needed", "kind": "warn", "svc": sn, "path": src, "sudo": sudo})
                 else:
                     issues.append({"code": "dir", "kind": "warn", "svc": sn, "path": src, "sudo": sudo})
-        # services the file runs as a numeric non-root user (user: 1000 or 1000:1000): can they write where they mount?
+        # what each image says about itself: the folders it keeps data in (VOLUME) and the user it runs as (USER).
+        # Read from the image when it's on the server, else from its registry, within 25 s in all.
+        arch = {"x86_64": "amd64", "aarch64": "arm64", "armv7l": "arm", "armv6l": "arm"}.get(_os.uname().machine, _os.uname().machine)
+        variant = {"armv7l": "v7", "armv6l": "v6", "aarch64": "v8"}.get(_os.uname().machine, "")
+        icfg, t_end = {}, _time.time() + 25
+        for sn, s in services.items():
+            ref = (s.get("image") or "").strip()
+            if ref and not s.get("build") and ref not in icfg:
+                icfg[ref] = _image_cfg(ref, arch, variant, t_end)
+                c = icfg[ref] or {}
+                if c.get("arch_ok") is False and not s.get("platform"):
+                    # no build for this server's processor: the download would fail ("no matching manifest for
+                    # linux/arm64/v8"), or a single-processor image would fail to start
+                    issues.append({"code": "img_arch", "kind": "bad", "svc": sn, "image": ref,
+                                   "arch": arch + ("/" + variant if arch == "arm" and variant else ""), "platforms": c.get("platforms") or []})
+        # room for the downloads: what the registries say the new images weigh (compressed), unpacked to about 2.5
+        # times that on disk, against the free space where Docker keeps its images. A full disk stops every app.
+        dl = sum(int(c.get("size") or 0) for c in icfg.values() if c and not c.get("local"))
+        if dl:
+            rc, root, _ = _run(["docker", "info", "--format", "{{.DockerRootDir}}"], 15)
+            try:
+                free = _shutil.disk_usage(root.strip() if rc == 0 and root.strip() else "/").free
+            except OSError:
+                free = _shutil.disk_usage("/").free
+            need = int(dl * 2.5)
+            if need > free or need + (1 << 30) > free:
+                issues.append({"code": "disk_low", "kind": "bad" if need > free else "warn", "download": dl, "need": need, "free": free})
+        # ./folders next to the compose file are made when the file is saved, by the signed-in user: the ones a service
+        # running as another user writes to are handed to that user at deploy (rel_owner: known number, rel_pending: a
+        # user name looked up in the image after the download)
+        rel_owner, rel_pending = {}, {}
+
+        def rel_of(src):
+            for root in (tmp, pdir, sdir):
+                if root and (src == root or src.startswith(root + "/")):
+                    r = _os.path.relpath(src, root)
+                    return r if r in rel_dirs else None
+            return None
+        # services that run as a non-root user: user: 1000 (or 1000:1000, or a name), PUID/PGID, which LinuxServer-style
+        # images switch to after starting, or else the USER the image itself sets (Grafana's 472, nobody, node...):
+        # can they write where they mount? A name is looked up in the image's own /etc/passwd, without running it.
         me = _os.getuid()
         for sn, s in services.items():
-            um = _re.match(r"^(\d+)(?::(\d+))?$", str(s.get("user") or "").strip())
+            ref = (s.get("image") or "").strip()
+            spec, via = str(s.get("user") or "").strip(), "user"
+            if not spec:
+                ev = s.get("environment") or {}
+                if isinstance(ev, list):
+                    ev = dict(x.split("=", 1) for x in ev if "=" in x)
+                pu, pg = str(ev.get("PUID") or "").strip(), str(ev.get("PGID") or "").strip()
+                if _re.match(r"^\d+$", pu) and (not pg or _re.match(r"^\d+$", pg)):
+                    spec, via = pu + (":" + pg if pg else ""), "puid"
+            if not spec:
+                spec, via = ((icfg.get(ref) or {}).get("user") or "").strip(), "image"
+            if not spec or spec.split(":")[0] in ("0", "root"):
+                continue
+            um = _re.match(r"^(\d+)(?::(\d+))?$", spec)
+            if not um:
+                ids = _user_ids(ref, spec) if (icfg.get(ref) or {}).get("local") else None
+                if ids:
+                    um = _re.match(r"^(\d+)(?::(\d+))?$", ids)
+                else:
+                    # a user name in an image that isn't downloaded yet: its number is looked up when deploying
+                    srcs = {(m.get("source") or "").rstrip("/") or "/" for m in s.get("volumes") or [] if m.get("type") == "bind" and not m.get("read_only")}
+                    for i in issues:
+                        if i.get("code") in ("dir", "dir_needed") and i.get("path") in srcs:
+                            i.update(runs_as=spec, runs_svc=sn, me=me, uid=None, gid=None, via=via, image=ref)
+                    for src in srcs:
+                        r = rel_of(src)
+                        if r:
+                            rel_pending[r] = [ref, spec]
+                    continue
             if not um or um.group(1) == "0":
                 continue
-            uid, gid, u = int(um.group(1)), (int(um.group(2)) if um.group(2) else None), str(s.get("user")).strip()
+            uid, gid = int(um.group(1)), (int(um.group(2)) if um.group(2) else None)
+            u = spec if via == "user" and spec == "%s" % um.group(0) else "%d:%d" % (uid, gid if gid is not None else uid)
+            if via == "image" or not _re.match(r"^\d", spec):
+                u = "%s (%d:%d)" % (spec, uid, gid if gid is not None else uid) if spec != um.group(0) else u
             for m in s.get("volumes") or []:
                 if m.get("read_only"):
                     continue
                 if m.get("type") == "volume":
                     v = (cfg.get("volumes") or {}).get(m.get("source")) or {}
                     real = v.get("name") or m.get("source")
-                    if real and not v.get("external") and real not in vols:
+                    # a new volume takes the owner of the image's own folder, so the image's own user (and PUID
+                    # images, which fix their folders) can write to it: only a user: line can go against that
+                    if real and not v.get("external") and real not in vols and via == "user":
                         issues.append({"code": "vol_perm", "kind": "warn", "svc": sn, "vol": m.get("source"), "target": m.get("target"), "user": u})
                 elif m.get("type") == "bind":
                     src = (m.get("source") or "").rstrip("/") or "/"
@@ -568,12 +655,19 @@ def act_check(a):
                                 owner = _pwd.getpwuid(st.st_uid).pw_name
                             except Exception:  # noqa: BLE001
                                 owner = str(st.st_uid)
+                            try:
+                                empty = not _os.listdir(src)
+                            except OSError:
+                                empty = False
                             issues.append({"code": "bind_perm", "kind": "warn", "svc": sn, "path": src, "user": u, "uid": uid,
-                                           "gid": gid if gid is not None else uid, "owner": owner})
+                                           "gid": gid if gid is not None else uid, "owner": owner, "via": via, "empty": empty})
                     elif uid != me:
+                        r = rel_of(src)
+                        if r:
+                            rel_owner[r] = "%d:%d" % (uid, gid if gid is not None else uid)
                         for i in issues:
                             if i.get("code") in ("dir", "dir_needed") and i.get("path") == src:
-                                i.update(runs_as=u, runs_svc=sn, me=me, uid=uid, gid=gid if gid is not None else uid)
+                                i.update(runs_as=u, runs_svc=sn, me=me, uid=uid, gid=gid if gid is not None else uid, via=via, image=ref)
         # where the file goes
         if mode == "new":
             base = STACKS
@@ -586,7 +680,14 @@ def act_check(a):
             left = _os.path.join(STACKS, name)
             if _os.path.isdir(left) and any(_os.path.exists(_os.path.join(left, f)) for f in
                                            ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml", ".env", ".pp-backup")):
-                issues.append({"code": "dir_used", "kind": "bad", "path": left})
+                # only the files a Pi Pilot deploy writes, and nothing running under that name: most likely a new
+                # deploy that failed, which the user may replace (backups or other files: never)
+                try:
+                    extra = set(_os.listdir(left)) - {"docker-compose.yml", OVERRIDE, ".env"}
+                except OSError:
+                    extra = {"?"}
+                issues.append({"code": "dir_used", "kind": "bad", "path": left,
+                               "replace": not extra and not any(c["project"] == name for c in cts)})
         elif a.get("dir") and not _os.access(a["dir"], _os.W_OK):
             issues.append({"code": "save", "kind": "bad", "path": a["dir"]})
         # images: on the server already, or on the registry
@@ -607,6 +708,27 @@ def act_check(a):
                 issues.append({"code": "img_unknown", "kind": "warn", "svc": sn, "image": ref.strip(), "why": why,
                                # a short name Docker Hub refuses (401) is most likely a local build; a timeout or rate limit is just "couldn't check"
                                "local": "/" not in ref and "." not in ref.split(":")[0] and why == "Needs a login"})
+        # where each image keeps its data (its VOLUME lines): a mount one letter off, like /backup for /backups, leaves
+        # the data in an unnamed Docker volume instead of the folder the file names
+        for sn, s in services.items():
+            ref = (s.get("image") or "").strip()
+            if not ref or s.get("build") or not s.get("volumes"):
+                continue
+            paths = (icfg.get(ref) or {}).get("volumes") or []
+            targets = [(m.get("target") or "").rstrip("/") or "/" for m in s.get("volumes") or []]
+            covered = lambda pth: any(pth == t or pth.startswith(t.rstrip("/") + "/") for t in targets)
+            for want in paths:
+                want = want.rstrip("/") or "/"
+                if covered(want):
+                    continue
+                for m in s.get("volumes") or []:
+                    t = (m.get("target") or "").rstrip("/")
+                    if not t or t in paths or covered_by_decl(t, paths):
+                        continue
+                    if _close_path(t, want):
+                        issues.append({"code": "img_vol", "kind": "warn", "svc": sn, "target": t, "want": want,
+                                       "source": m.get("source") or "", "image": ref})
+                        break
         if old:
             # a rename: volumes Compose names <project>_<key> would start empty under the new name
             for k, v in (cfg.get("volumes") or {}).items():
@@ -622,7 +744,7 @@ def act_check(a):
                    # never tag a volume that already exists: changing its labels makes Compose want to recreate it
                    "vol_keys": [k for k, v in (cfg.get("volumes") or {}).items() if not v.get("external") and not foreign(v.get("name") or k)],
                    "images": sorted({(s.get("image") or "").strip() for s in services.values() if s.get("image") and not s.get("build")}),
-                   "img_svcs": {}, "rel_dirs": sorted(set(rel_dirs))}
+                   "img_svcs": {}, "rel_dirs": sorted(set(rel_dirs)), "rel_owner": rel_owner, "rel_pending": rel_pending}
         for sn, sv in services.items():
             if sv.get("image") and not sv.get("build"):
                 summary["img_svcs"].setdefault(sv["image"].strip(), []).append(sn)
@@ -631,11 +753,119 @@ def act_check(a):
         _shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _free(port, cts, listen):
-    used = {p for c in cts for p, _ in c["ports"]} | {p for p, _ in listen}
-    for cand in list(range(port + 1, port + 50)) + list(range(8000, 9000)):
-        if cand not in used and cand > 1024:
-            return cand
+def _image_cfg(ref, arch, variant, t_end):
+    """{"volumes": [...], "user": "...", "local": bool} for an image, or None when it can't be read in time."""
+    rc, out, _ = _run(["docker", "image", "inspect", "--format", "{{json .Config}}", ref], 15)
+    if rc == 0:
+        try:
+            cf = _json.loads(out.strip() or "null") or {}
+            return {"volumes": sorted((cf.get("Volumes") or {}).keys()), "user": str(cf.get("User") or ""), "local": True}
+        except ValueError:
+            return None
+    if _time.time() < t_end:
+        c = image_config(ref, arch, variant)
+        if c:
+            c["local"] = False
+        return c
+    return None
+
+
+def _user_ids(ref, spec):
+    """'uid:gid' for a user spec (name, name:group, uid:group) as the image itself defines its users, read from its
+    /etc/passwd and /etc/group without running it: the image must be on the server. None when it can't be told."""
+    name, _, grp = spec.partition(":")
+    files = {}
+    rc, cid, _ = _run(["docker", "create", "--network", "none", "--entrypoint", "/pp-none", ref], 30)
+    cid = cid.strip()
+    if rc != 0 or not _re.match(r"^[0-9a-f]{12,64}$", cid):
+        return None
+    try:
+        for f in ("passwd", "group"):
+            pr = _sp.run(["docker", "cp", cid + ":/etc/" + f, "-"], capture_output=True, timeout=20)
+            if pr.returncode == 0 and len(pr.stdout) < 2_000_000:
+                try:
+                    with _tar.open(fileobj=_io.BytesIO(pr.stdout)) as t:
+                        m = next((x for x in t.getmembers() if x.isfile()), None)
+                        files[f] = t.extractfile(m).read().decode("utf-8", "replace") if m else ""
+                except _tar.TarError:
+                    pass
+    finally:
+        _run(["docker", "rm", "-f", cid], 20)
+    rows = lambda f: [ln.split(":") for ln in files.get(f, "").splitlines() if ln and not ln.startswith("#")]
+    uid = gid = None
+    if name.isdigit():
+        uid = int(name)
+        row = next((r for r in rows("passwd") if len(r) > 3 and r[2] == name), None)
+    else:
+        row = next((r for r in rows("passwd") if len(r) > 3 and r[0] == name), None)
+        if row and row[2].isdigit():
+            uid = int(row[2])
+    if row and len(row) > 3 and row[3].isdigit():
+        gid = int(row[3])
+    if grp:
+        if grp.isdigit():
+            gid = int(grp)
+        else:
+            g = next((r for r in rows("group") if len(r) > 2 and r[0] == grp and r[2].isdigit()), None)
+            gid = int(g[2]) if g else gid
+    if uid is None:
+        return None
+    return "%d:%d" % (uid, gid if gid is not None else uid)
+
+
+def act_imguser(a):
+    """The numbers of the user an image runs as (its own USER, or the spec given), once it is on the server."""
+    ref, spec = a["image"], str(a.get("user") or "").strip()
+    if not spec:
+        rc, out, _ = _run(["docker", "image", "inspect", "--format", "{{.Config.User}}", ref], 15)
+        if rc != 0:
+            return {"error": "The image isn't on the server"}
+        spec = out.strip()
+    if not spec or spec.split(":")[0] in ("0", "root"):
+        return {"user": ""}
+    m = _re.match(r"^(\d+)(?::(\d+))?$", spec)
+    if m:
+        return {"user": "%s:%s" % (m.group(1), m.group(2) or m.group(1))}
+    ids = _user_ids(ref, spec)
+    return {"user": ids} if ids else {"error": "Couldn't find user %s in the image" % spec}
+
+
+def covered_by_decl(t, paths):
+    """A mount inside one of the image's data folders is meant for it, not a near miss."""
+    return any(t.startswith(p.rstrip("/") + "/") for p in paths)
+
+
+def _close_path(a, b):
+    """/backup and /backups, /config and /confg: same folder above, names one or two letters apart."""
+    if _os.path.dirname(a) != _os.path.dirname(b):
+        return False
+    x, y = _os.path.basename(a), _os.path.basename(b)
+    if not x or not y or x == y or min(len(x), len(y)) < 3:
+        return False
+    if x.rstrip("s") == y.rstrip("s"):
+        return True
+    prev = list(range(len(y) + 1))
+    for i, cx in enumerate(x, 1):
+        cur = [i]
+        for j, cy in enumerate(y, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (cx != cy)))
+        prev = cur
+    return prev[-1] <= (1 if min(len(x), len(y)) < 6 else 2)
+
+
+# ports other common services expect: never offered, even when free (8770 is Pi Pilot itself)
+WELL_KNOWN = {20, 21, 22, 23, 25, 53, 67, 68, 69, 110, 111, 123, 135, 137, 138, 139, 143, 161, 162, 389, 445, 465, 514,
+              515, 587, 631, 636, 873, 993, 995, 1433, 1521, 2049, 2375, 2376, 3306, 3389, 5353, 5432, 5900, 6379, 8770, 27017}
+
+
+def _free(port, cts, listen, avoid=()):
+    """The free port nearest to the busy one: one above, then one below, then two above... (80 -> 81, 443 -> 444,
+    8080 -> 8081), skipping ports in use, ports this file already uses or was offered, and well-known service ports."""
+    used = {p for c in cts for p, _ in c["ports"]} | {p for p, _ in listen} | set(avoid)
+    for d in range(1, 1000):
+        for cand in (port + d, port - d):
+            if 0 < cand < 65536 and cand not in used and cand not in WELL_KNOWN:
+                return cand
     return None
 
 
@@ -722,5 +952,6 @@ def act_mkdir(a):
 
 if __name__ == "__main__":
     req = _json.loads(_sys.argv[1])
-    fn = {"read": act_read, "check": act_check, "save": act_save, "mkdir": act_mkdir, "restore": act_restore}[req["do"]]
+    fn = {"read": act_read, "check": act_check, "save": act_save, "mkdir": act_mkdir, "restore": act_restore,
+          "imguser": act_imguser}[req["do"]]
     print(_json.dumps(fn(req)))

@@ -103,7 +103,7 @@ async function openAbout() {
       <div><dt>Build</dt><dd>${a.build ? esc(a.build.slice(0, 7)) : "Local copy"}</dd></div>
       <div><dt>Licence</dt><dd>${esc(a.license)} · free to use, change and share, with no warranty</dd></div>
       <div><dt>Author</dt><dd>Saugata Datta + Opus 5.5</dd></div>
-      <div><dt>Website</dt><dd><a href="https://technochat.in/tutorials/" target="_blank" rel="noopener">Home</a></dd></div>
+      <div><dt>Website</dt><dd><a href="https://technochat.in/pi-pilot/" target="_blank" rel="noopener">Home</a> · <a href="https://technochat.in/tutorials/" target="_blank" rel="noopener">Tutorials</a></dd></div>
       <div><dt>GitHub</dt><dd><a href="${esc(a.repo)}" target="_blank" rel="noopener">${esc(a.repo.replace("https://", ""))}</a></dd></div>
       <div><dt>Python</dt><dd>${esc(a.python)}</dd></div>
     </dl>
@@ -388,8 +388,8 @@ let CTS = null;
 const ctDate = t => { if (!t) return "–"; const d = new Date(t * 1000); return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }); };
 const CT_SHOW = [["all", "All Servers"], ["arm", "ARM (Raspberry Pi)"], ["x86", "x86 (PC, Cloud)"]];
 function ctVisible() {
-  // shown once any server has Docker, or hasn't been checked yet
-  const on = SERVERS.some(s => s.docker !== false);
+  // only when at least one server has Docker: its templates, alerts and settings mean nothing otherwise
+  const on = SERVERS.some(s => s.docker === true);
   $("#ctNav").hidden = $("#s-ct").hidden = !on;
 }
 async function loadCt() {
@@ -413,8 +413,30 @@ function renderCt() {
   $("#ctRoot").value = CTS.data_root;
   $("#ctCustomInfo").textContent = CTS.custom ? `${CTS.custom_n} app${CTS.custom_n === 1 ? "" : "s"} · ${ctDate(CTS.custom_t)}` : "None";
   $("#ctCustom").textContent = CTS.custom ? "Edit Templates…" : "Paste Templates…";
+  ctCacheInfo(CTS.cache);
   ctDirty(false);
 }
+function ctCacheInfo(c) {
+  const el = $("#ctCache");
+  if (!c) return;
+  const mb = c.size >= 1048576 ? `${(c.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round((c.size || 0) / 1024))} KB`;
+  el.textContent = c.running ? "Checking…" : !c.t ? (c.error ? "Not ready: " + c.error : "Starts shortly after Pi Pilot starts")
+    : !c.docker ? "Off: no server has Docker"
+    : `${c.lists} list${c.lists === 1 ? "" : "s"} · ${Math.min(c.cached, c.icons)} of ${c.icons} icons · ${mb} · checked ${ago(c.t).toLowerCase()}`;
+  el.title = c.failed ? `${c.failed} icon${c.failed === 1 ? "" : "s"} couldn't be downloaded; tried again after a week` : "";
+  $("#ctWarm").disabled = !!c.running;
+}
+$("#ctWarm").onclick = async () => {
+  $("#ctWarm").disabled = true; $("#ctCache").textContent = "Checking…";
+  try { await api("/api/app/templates/cache", {}); } catch (e) { toast(e.message, "bad"); }
+  for (let i = 0; i < 600; i++) {
+    await new Promise(r => setTimeout(r, 2000));
+    let d; try { d = await api("/api/app/templates"); } catch { break; }
+    CTS.cache = d.cache; ctCacheInfo(d.cache);
+    if (!d.cache.running) { CTS.info = d.info; toast("Templates and icons are up to date", "ok"); break; }
+    if ($("#s-ct").hidden) break;
+  }
+};
 function ctDirty(on = true) { $("#ctSave").disabled = !on; }
 $("#ctSrcs").addEventListener("input", e => {
   const r = e.target.closest("[data-i]"), k = e.target.dataset.ct; if (!r || !k) return;

@@ -37,7 +37,9 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
 - **Deploy with Compose.** Paste or upload a compose file, name the deployment and press Check: Docker's own validator
   runs on the server, plus checks for ports in use, container names, networks (driver, bridge name, overlapping
   subnets, clashes with the server's own network), fixed IP addresses (inside the subnet, not the gateway, not taken),
-  volumes, missing folders, unset variables, `$` signs in hashes and image tags. Each problem shows its line, a plain
+  volumes, folders the container can't write to, mounts that miss the image's own data folder (`/backup` vs `/backups`),
+  unset variables, `$` signs in hashes, image tags, images with no build for the server's processor, and free disk space for the downloads. Missing folders
+  are created at deploy, owned by the user the container runs as (`user:`, PUID/PGID, or the user the image sets). Each problem shows its line, a plain
   explanation and, where possible, a one-click fix. Deploy then pulls images with progress, starts everything and waits
   until it keeps running (and passes its health check, where it has one). Everything it makes is tagged with the
   deployment's name; stacks made by Compose or Portainer open from the container's menu (Portainer ones view-only).
@@ -45,8 +47,9 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   back if the new one fails.
 - **Deploy from a template.** **Deploy → From Template** opens the self-hosting community's Portainer app lists, picked
   for the server: ARM lists such as pi-hosted on a Raspberry Pi, x86 lists such as Portainer's and Lissy93's elsewhere,
-  LinuxServer.io on both. Lists are downloaded from their own repositories and refreshed daily; the gallery shows when
-  each last changed. Pick an app, fill in its settings, and it opens as an ordinary compose file in the Compose window
+  LinuxServer.io on both. While any server has Docker, Pi Pilot keeps those lists and all their icons on disk in the
+  background (checked every 6 hours, downloaded again only when a list changed), so the gallery opens at once; it shows
+  when each list last changed. Pick an app, fill in its settings, and it opens as an ordinary compose file in the Compose window
   to check and deploy. Data goes in `/data/<name>/`: when a template points at Portainer's own folder, Pi Pilot says it
   changed the location, and every path can still be edited before deploying. Add lists or paste your own templates in
   App Settings → Containers.
@@ -151,7 +154,7 @@ sudo bash fwknop-server-setup.sh --clear-ip    # knock only: remove the trusted 
 | Group | Screens |
 |---|---|
 | Monitor | Processes (sortable, grouped, end/priority, details panel), Performance (CPU time split, caches and flaws; memory detail; disk IOPS and file system; network packets, link and Docker networks; temperature) |
-| Containers | Containers with start, stop, restart, pause, logs, live stats, image update badges, automatic updates, image pull with progress, shell, Compose stacks (view, edit, deploy, or start from a community template) with coloured stack tags, whole-deployment start/stop/restart/delete and Deploy History (log and compose file of each run) |
+| Containers | Containers with start, stop, restart, pause, logs, live stats, image update badges, automatic updates, image pull with progress, shell, Compose stacks (view, edit, deploy, or start from a community template) with coloured stack tags, whole-deployment start/stop/restart/delete, Deploy History (log and compose file of each run), and Clean Up of unused images, networks and volumes (volumes only when ticked one by one and confirmed by typing DELETE) |
 | Network | Network And Routing (interfaces, routes, Docker networks map, speed test), Firewall |
 | Manage | Health Check, Updates And Software, Services, Startup, Scheduled Tasks (cron and timers, in plain words), Storage (drives, usage, drive speed test), Backup And Restore, Users And Logins, Logs |
 | System | Hardware, Overclock (Raspberry Pi only, with a trial boot that rolls back), System And Power |
@@ -230,7 +233,7 @@ requirements.txt     asyncssh, bcrypt, segno
 ## Credits
 
 **+Deploy → From Template** reads app lists that the self-hosting community makes and keeps up to date.
-Pi Pilot downloads them when the gallery opens and doesn't ship copies. All credit for the apps and templates goes to:
+Pi Pilot downloads them from their own repositories (and keeps a copy for the gallery) and doesn't ship them. All credit for the apps and templates goes to:
 
 - [pi-hosted](https://github.com/novaspirit/pi-hosted) by novaspirit: apps for the Raspberry Pi
 - [LinuxServer.io templates](https://github.com/technorabilia/portainer-templates) by Technorabilia, made from

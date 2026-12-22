@@ -85,6 +85,8 @@ class Server:
             try:
                 await self.host.ping()
                 api_maint.attach_running_apt()
+                import api_core
+                await api_core.device_info()    # learns (and remembers) its processor and whether it has Docker
             except Exception as e:  # noqa: BLE001
                 log.info("%s: first contact: %s", self.name, e)
         for fn in (self.live.run, api_maint.backup_scheduler, api_extra.health_loop, api_extra.undervolt_watch, api_extra.oc_watch, autoupd.scheduler, alerts.loop, first):

@@ -359,6 +359,186 @@ async def gallery(force=False):
     return {"arch": arch, "sources": out_src, "templates": out_tpl, "data_root": st["data_root"]}
 
 
+def _logo_path(url):
+    return os.path.join(CACHE, "logos", _key(url))
+
+
+def _fetch_logo(url):
+    """Download one icon into the cache; returns (data, type). Only images, at most MAX_LOGO."""
+    data, ctype = _get(url, MAX_LOGO, "image/*")
+    if ctype not in LOGO_TYPES and data.lstrip()[:5] in (b"<?xml", b"<svg "):
+        ctype = "image/svg+xml"
+    if ctype not in LOGO_TYPES:
+        raise RuntimeError("Not an image")
+    p = _logo_path(url)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(p + ".tmp", p)
+    with open(p + ".type", "w", encoding="utf-8") as f:
+        f.write(ctype)
+    return data, ctype
+
+
+# ---------------- background cache ----------------
+# Where a server has Docker, Pi Pilot keeps the lists that suit it and every icon in them on disk ahead of time,
+# so the gallery opens at once. Lists are checked with their ETag (an unchanged list costs one short request),
+# icons are fetched one at a time with a pause, failed ones are tried again after a week, and icons that no list
+# uses any more are removed.
+WARM_EVERY = 6 * 3600
+WARM_FIRST = 90
+LOGO_RETRY = 7 * 24 * 3600
+WARM = {"t": None, "running": False, "docker": 0, "lists": 0, "icons": 0, "cached": 0, "failed": 0, "new": 0, "size": 0, "error": ""}
+
+
+def _failed_path():
+    return os.path.join(CACHE, "logos", "failed.json")
+
+
+def _load_failed():
+    try:
+        with open(_failed_path(), encoding="utf-8") as f:
+            d = json.load(f)
+            return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_failed(d):
+    os.makedirs(os.path.dirname(_failed_path()), exist_ok=True)
+    with open(_failed_path(), "w", encoding="utf-8") as f:
+        json.dump(d, f)
+
+
+async def _docker_arches():
+    """{processor type} of every server with Docker. A server that can't be reached keeps the type seen last."""
+    import contextvars
+    import ctx
+    import servers
+    from api_core import device_info
+    known = appstore.get("tpl_arches") or {}
+    out = {}
+    for s in list(servers.registry.servers.values()):
+        inf = (s.cache.get("info") or {}).get("v") or {}
+        if not inf:
+            c = contextvars.copy_context()
+            c.run(ctx.CURRENT.set, s)
+            try:
+                inf = await asyncio.wait_for(asyncio.get_running_loop().create_task(device_info(), context=c), 60)
+            except Exception:  # noqa: BLE001 - offline: use what was seen before
+                inf = {}
+        docker = inf.get("docker") if inf else s.cfg.get("docker")
+        arch = ARCH.get(inf.get("arch", ""), "") if inf else ""
+        arch = arch or known.get(s.id, {}).get("arch", "")
+        if arch:
+            known[s.id] = {"arch": arch, "docker": bool(docker)}
+        if docker and arch:
+            out[s.id] = arch
+    known = {k: v for k, v in known.items() if k in servers.registry.servers}
+    appstore.put("tpl_arches", known)
+    return set(out.values())
+
+
+async def warm_once():
+    if WARM["running"]:
+        return
+    WARM.update(running=True, error="")
+    loop = asyncio.get_running_loop()
+    try:
+        arches = await _docker_arches()
+        WARM["docker"] = len(arches)
+        if not arches:          # no server has Docker: nothing to keep ready, nothing downloaded
+            WARM.update(t=time.time(), lists=0, icons=0, new=0, failed=0)
+            return
+        st = settings()
+        urls = []
+        for src in st["sources"]:
+            if src["on"]:
+                urls += [src["url"].replace("{arch}", a) for a in sorted(arches) if applies(src, a)]
+        urls = list(dict.fromkeys(urls))
+        logos, all_read = {}, True
+        for url in urls:
+            c = _read_cache(url)
+            if not c or time.time() - c.get("fetched", 0) > WARM_EVERY - 600:
+                try:
+                    c = await refresh(url)
+                except RuntimeError as e:
+                    log.info("Template list %s not refreshed: %s", url, e)
+                    if not c:
+                        all_read = False
+                        continue
+            for t in c.get("templates", []):
+                k = _logo_key(t)
+                if k:
+                    logos[k] = LOGOS[k]
+        cu = custom()
+        if cu.get("text"):
+            try:
+                for t in _parse(cu["text"])[0]:
+                    k = _logo_key(t)
+                    if k:
+                        logos[k] = LOGOS[k]
+            except (ValueError, RuntimeError):
+                pass
+        failed = _load_failed()
+        now = time.time()
+        new = 0
+        for k, url in logos.items():
+            p = _logo_path(url)
+            if os.path.exists(p) and os.path.exists(p + ".type"):
+                continue
+            if now - failed.get(k, 0) < LOGO_RETRY:
+                continue
+            try:
+                await loop.run_in_executor(None, _fetch_logo, url)
+                failed.pop(k, None)
+                new += 1
+            except (RuntimeError, OSError):
+                failed[k] = now
+            await asyncio.sleep(0.4)          # gentle on the icon hosts and on a small server
+        # icons no list uses any more: only when every list could be read, so a bad network day removes nothing
+        d = os.path.join(CACHE, "logos")
+        if all_read and urls:
+            keep = set(logos)
+            for f in os.listdir(d) if os.path.isdir(d) else []:
+                base = f.split(".")[0]
+                if re.fullmatch(r"[0-9a-f]{20}", base) and base not in keep:
+                    try:
+                        os.remove(os.path.join(d, f))
+                    except OSError:
+                        pass
+            failed = {k: v for k, v in failed.items() if k in keep}
+        _save_failed(failed)
+        cached = size = 0
+        for f in os.listdir(d) if os.path.isdir(d) else []:
+            if re.fullmatch(r"[0-9a-f]{20}", f):
+                cached += 1
+                try:
+                    size += os.path.getsize(os.path.join(d, f))
+                except OSError:
+                    pass
+        WARM.update(t=time.time(), lists=len(urls), icons=len(logos), cached=cached, new=new,
+                    failed=sum(1 for k in failed if k in logos), size=size)
+        if new:
+            log.info("Templates cached: %d lists, %d new icons (%d of %d on disk)", len(urls), new, cached, len(logos))
+    except Exception as e:  # noqa: BLE001 - never stop the loop
+        WARM["error"] = str(e)[:200]
+        log.warning("Template cache: %s", e)
+    finally:
+        WARM["running"] = False
+
+
+async def warm_loop():
+    await asyncio.sleep(WARM_FIRST)          # let the servers connect first
+    while True:
+        await warm_once()
+        await asyncio.sleep(WARM_EVERY)
+
+
+def start():
+    asyncio.get_running_loop().create_task(warm_loop())
+
+
 async def _quiet_refresh(url):
     try:
         await refresh(url)
@@ -539,8 +719,7 @@ def register(app):
         url = LOGOS.get(key, "")
         if not url.startswith("https://"):
             raise HTTPError(404, "No logo")
-        d = os.path.join(CACHE, "logos")
-        p = os.path.join(d, _key(url))
+        p = _logo_path(url)
         try:
             with open(p + ".type", encoding="utf-8") as f:
                 ctype = f.read().strip()
@@ -548,21 +727,19 @@ def register(app):
                 data = f.read()
         except OSError:
             try:
-                data, ctype = await asyncio.get_running_loop().run_in_executor(None, _get, url, MAX_LOGO, "image/*")
-            except RuntimeError:
+                data, ctype = await asyncio.get_running_loop().run_in_executor(None, _fetch_logo, url)
+            except (RuntimeError, OSError):
                 raise HTTPError(404, "Logo not found") from None
-            if ctype not in LOGO_TYPES and data.lstrip()[:5] in (b"<?xml", b"<svg "):
-                ctype = "image/svg+xml"
-            if ctype not in LOGO_TYPES:
-                raise HTTPError(404, "Not an image")
-            os.makedirs(d, exist_ok=True)
-            with open(p, "wb") as f:
-                f.write(data)
-            with open(p + ".type", "w", encoding="utf-8") as f:
-                f.write(ctype)
         # an SVG opened on its own must not run anything: sandbox it
         return Response(200, data, ctype, {"Cache-Control": "private, max-age=31536000, immutable",
                                            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
+
+    @app.route("POST", "/api/app/templates/cache")
+    async def post_cache(req):
+        if not WARM["running"]:
+            asyncio.get_running_loop().create_task(warm_once())
+            await asyncio.sleep(0)
+        return json_response({"ok": True})
 
     @app.route("GET", "/api/app/templates")
     async def get_settings(req):
@@ -573,7 +750,7 @@ def register(app):
         except (ValueError, RuntimeError):
             n = 0
         return json_response({**st, "info": {x["id"]: list_info(x) for x in st["sources"]}, "defaults": DEFAULT_SOURCES,
-                              "custom": cu.get("text", ""), "custom_t": cu.get("t"), "custom_n": n})
+                              "custom": cu.get("text", ""), "custom_t": cu.get("t"), "custom_n": n, "cache": WARM})
 
     @app.route("POST", "/api/app/templates")
     async def set_settings(req):
@@ -603,4 +780,6 @@ def register(app):
                     raise HTTPError(400, "Pasted templates: the list is empty")
             appstore.put("tpl_custom", {"text": text, "t": time.time()} if text else {})
         appstore.put("tpl_settings", s)
+        if "sources" in b or b.get("reset") or "custom" in b:
+            asyncio.get_running_loop().create_task(warm_once())     # new lists: cache them and their icons now
         return await get_settings(req)

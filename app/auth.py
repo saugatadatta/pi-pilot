@@ -61,7 +61,7 @@ CODE_GROUPS = [
     ("Containers & Docker", [
         ("containers", "Containers", "Start, stop, restart, recreate, update and remove"),
         ("compose", "Compose & Deployments", "Deploy, redeploy, stop, restart or delete a deployment"),
-        ("images", "Images", "Download and remove unused images"),
+        ("images", "Images & Clean Up", "Download images; remove unused images, networks and volumes"),
         ("autoupdate", "Auto-Update", "Its settings and Check Now")]),
     ("Server", [
         ("services", "Services", "Start, stop, enable and startup items"),
@@ -98,7 +98,7 @@ CODE_ROUTES = (
 CODE_NEVER = ("/api/auth/", "/api/notes/", "/api/term/", "/api/compose/check", "/api/app/servers/test",
               "/api/app/notify/tg/chats", "/api/overclock/cancel", "/api/firewall/confirm", "/api/jobs/",
               "/api/storage/scan", "/api/storage/speedtest", "/api/network/", "/api/templates/",
-              "/api/app/loadtimes")
+              "/api/app/loadtimes", "/api/app/templates/cache")
 SECURITY_FRESH = 30          # changing the security settings themselves needs a code from just now
 
 
