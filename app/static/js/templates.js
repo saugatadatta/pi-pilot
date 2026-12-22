@@ -15,6 +15,50 @@ document.addEventListener("error", e => {
   i.replaceWith(Object.assign(document.createElement("b"), { textContent: (title.match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase() }));
 }, true);
 
+// Logos that come on a plain white box: clear the box so the logo sits on the card.
+// Only light pixels joined to the edge go; a light part inside the logo stays.
+const TPL_CLEAN = new Map();
+function tplClean(img) {
+  const key = img.src, done = TPL_CLEAN.get(key);
+  if (done !== undefined) {
+    if (done === "tile") img.closest(".tpl-logo").classList.add("tile");
+    else if (done) { img.dataset.clean = "1"; img.src = done; }
+    return;
+  }
+  const nw = img.naturalWidth, nh = img.naturalHeight;
+  if (!nw || !nh) return;
+  const k = 128 / Math.max(nw, nh), w = Math.max(1, Math.round(nw * k)), h = Math.max(1, Math.round(nh * k));
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const cx = cv.getContext("2d", { willReadFrequently: true });
+  let px;
+  try { cx.drawImage(img, 0, 0, w, h); px = cx.getImageData(0, 0, w, h); } catch { TPL_CLEAN.set(key, ""); return; }
+  const d = px.data, light = i => d[i + 3] > 200 && Math.min(d[i], d[i + 1], d[i + 2]) > 185 && Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) < 30;
+  const edge = [];
+  for (let x = 0; x < w; x++) edge.push(x, (h - 1) * w + x);
+  for (let y = 1; y < h - 1; y++) edge.push(y * w, y * w + w - 1);
+  if (edge.filter(p => light(p * 4)).length < edge.length * 0.85) { TPL_CLEAN.set(key, ""); return; }
+  const seen = new Uint8Array(w * h), q = edge.filter(p => light(p * 4));
+  q.forEach(p => { seen[p] = 1; });
+  while (q.length) {
+    const p = q.pop(), i = p * 4, lo = Math.min(d[i], d[i + 1], d[i + 2]);
+    d[i + 3] = lo >= 200 ? 0 : Math.round(d[i + 3] * (200 - lo) / 15);   // soft edge, no white fringe
+    const x = p % w, y = (p / w) | 0;
+    for (const n of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1])
+      if (n >= 0 && !seen[n]) { seen[n] = 1; if (light(n * 4)) q.push(n); }
+  }
+  // dark text or lines left behind would vanish on a dark card: keep those on a white tile instead
+  let solid = 0, dark = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128) { solid++; if (Math.max(d[i], d[i + 1], d[i + 2]) < 80) dark++; }
+  if (!solid || dark > solid * 0.2) { TPL_CLEAN.set(key, "tile"); img.closest(".tpl-logo").classList.add("tile"); return; }
+  cx.putImageData(px, 0, 0);
+  const url = cv.toDataURL("image/png");
+  TPL_CLEAN.set(key, url); img.dataset.clean = "1"; img.src = url;
+}
+document.addEventListener("load", e => {
+  const i = e.target;
+  if (i.tagName === "IMG" && !i.dataset.clean && i.closest(".tpl-logo")) tplClean(i);
+}, true);
+
 async function openTemplates(force) {
   if (document.body.classList.contains("ro")) return;
   $("#tplScrim").classList.add("on");
