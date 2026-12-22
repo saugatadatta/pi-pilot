@@ -148,6 +148,32 @@ def _listening():
     return got
 
 
+def _held(port, proto):
+    """True when the port can't be taken on the host although nothing lists it, e.g. the kernel socket of a
+    WireGuard interface (wg-easy and friends on the host network). The port is only bound for a moment, never
+    listened on. Ports below 1024 need root to bind, so they can't be tested this way: None."""
+    import socket
+    import errno
+    fams = [socket.AF_INET] + ([socket.AF_INET6] if socket.has_ipv6 else [])
+    kind = socket.SOCK_DGRAM if proto == "udp" else socket.SOCK_STREAM
+    for fam in fams:
+        s = None
+        try:
+            s = socket.socket(fam, kind)
+            if fam == socket.AF_INET6:
+                s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            s.bind(("::" if fam == socket.AF_INET6 else "0.0.0.0", port))
+        except OSError as e:
+            if e.errno == errno.EADDRINUSE:
+                return True
+            if e.errno in (errno.EACCES, errno.EPERM):
+                return None
+        finally:
+            if s is not None:
+                s.close()
+    return False
+
+
 def _vol_labels():
     rc, out, _ = _run(["docker", "volume", "ls", "--format", "{{json .}}"], 30)
     return {o.get("Name"): _labels(o.get("Labels")) for o in _jsonl(out)}
@@ -161,7 +187,8 @@ def _state():
         ports = set()
         for m in _re.finditer(r"(?:[\d.]+|\[?::\]?):(\d+)->\d+/(tcp|udp)", c.get("Ports") or ""):
             ports.add((int(m.group(1)), m.group(2)))
-        cts.append({"name": c.get("Names", ""), "project": lab.get("com.docker.compose.project"), "ports": ports})
+        cts.append({"name": c.get("Names", ""), "project": lab.get("com.docker.compose.project"), "ports": ports,
+                    "hostnet": (c.get("Networks") or "") == "host" and (c.get("State") or "") == "running"})
     def objs(kind):
         rc, out, _ = _run(["docker", kind, "ls", "--format", "{{json .}}"], 30)
         return {o.get("Name"): _labels(o.get("Labels")).get("com.docker.compose.project") for o in _jsonl(out)}
@@ -487,8 +514,11 @@ def act_check(a):
                     owner = next((c for c in cts if key in c["ports"] and not mine(c["project"])), None)
                     if owner:
                         issues.append({"code": "port", "kind": "bad", "svc": sn, "port": port, "proto": proto, "owner": owner["name"], "free": offer(port)})
-                    elif key in listen and not any(key in c["ports"] and mine(c["project"]) for c in cts):
-                        issues.append({"code": "port", "kind": "bad", "svc": sn, "port": port, "proto": proto, "owner": "", "free": offer(port)})
+                    elif not any(key in c["ports"] and mine(c["project"]) for c in cts) and (
+                            key in listen or (port >= 1024 and _held(port, proto))):
+                        hosts = [c["name"] for c in cts if c.get("hostnet") and not mine(c["project"])]
+                        issues.append({"code": "port", "kind": "bad", "svc": sn, "port": port, "proto": proto, "owner": "",
+                                       "hostnet": hosts[:4], "kernel": key not in listen, "free": offer(port)})
         # container names
         for sn, s in services.items():
             cn = s.get("container_name")
@@ -571,6 +601,50 @@ def act_check(a):
                     # linux/arm64/v8"), or a single-processor image would fail to start
                     issues.append({"code": "img_arch", "kind": "bad", "svc": sn, "image": ref,
                                    "arch": arch + ("/" + variant if arch == "arm" and variant else ""), "platforms": c.get("platforms") or []})
+        # a service on the host's own network publishes nothing: it simply opens its ports on the server. Check the
+        # ports it will open (any listed under ports:, and the ones its image declares with EXPOSE) against the server.
+        for sn, s in services.items():
+            if s.get("network_mode") != "host":
+                continue
+            want = set()
+            for p in s.get("ports") or []:
+                v = p.get("published") or p.get("target")
+                if str(v or "").split("-")[0].isdigit():
+                    want.add((int(str(v).split("-")[0]), p.get("protocol") or "tcp"))
+            ic = icfg.get((s.get("image") or "").strip()) or {}
+            for e in ic.get("ports") or []:
+                num, _, pr = str(e).partition("/")
+                if num.isdigit():
+                    want.add((int(num), pr or "tcp"))
+            # many host-network apps take their ports from settings instead (PORT=51821, WG_PORT=51820, WEB_PORT...):
+            # the image's defaults, then this file's values on top. Which protocol isn't said, so both are tried.
+            env = {}
+            for kv in ic.get("env") or []:
+                k, _, v = kv.partition("=")
+                env[k] = v
+            se = s.get("environment") or {}
+            if isinstance(se, dict):
+                env.update({str(k): str(v) for k, v in se.items() if v is not None})
+            portvars = {}
+            for k, v in env.items():
+                if _re.fullmatch(r"(?:[A-Z0-9]+_)*PORT", k.upper()) and v.strip().isdigit() and 0 < int(v) < 65536:
+                    portvars[int(v)] = k
+            for port in portvars:
+                if (port, "tcp") not in want and (port, "udp") not in want:
+                    want.add((port, "tcp?"))
+            # this deployment's own host-network containers hold their ports now; a redeploy gives them back
+            if any(c.get("hostnet") and mine(c["project"]) for c in cts):
+                continue
+            hosts = [c["name"] for c in cts if c.get("hostnet") and not mine(c["project"])]
+            for port, proto in sorted(want):
+                for pr in (("tcp", "udp") if proto == "tcp?" else (proto,)):
+                    key = (port, pr)
+                    owner = next((c["name"] for c in cts if key in c["ports"] and not mine(c["project"])), "")
+                    if owner or key in listen or (port >= 1024 and _held(port, pr)):
+                        issues.append({"code": "port_host", "kind": "warn", "svc": sn, "port": port, "proto": pr,
+                                       "owner": owner, "hostnet": hosts[:4], "kernel": not owner and key not in listen,
+                                       "var": portvars.get(port, "")})
+                        break
         # room for the downloads: what the registries say the new images weigh (compressed), unpacked to about 2.5
         # times that on disk, against the free space where Docker keeps its images. A full disk stops every app.
         dl = sum(int(c.get("size") or 0) for c in icfg.values() if c and not c.get("local"))
@@ -759,7 +833,8 @@ def _image_cfg(ref, arch, variant, t_end):
     if rc == 0:
         try:
             cf = _json.loads(out.strip() or "null") or {}
-            return {"volumes": sorted((cf.get("Volumes") or {}).keys()), "user": str(cf.get("User") or ""), "local": True}
+            return {"volumes": sorted((cf.get("Volumes") or {}).keys()), "user": str(cf.get("User") or ""), "local": True,
+                    "ports": sorted((cf.get("ExposedPorts") or {}).keys()), "env": [str(x) for x in cf.get("Env") or []][:200]}
         except ValueError:
             return None
     if _time.time() < t_end:
@@ -864,7 +939,8 @@ def _free(port, cts, listen, avoid=()):
     used = {p for c in cts for p, _ in c["ports"]} | {p for p, _ in listen} | set(avoid)
     for d in range(1, 1000):
         for cand in (port + d, port - d):
-            if 0 < cand < 65536 and cand not in used and cand not in WELL_KNOWN:
+            if 0 < cand < 65536 and cand not in used and cand not in WELL_KNOWN and not (cand >= 1024 and _held(cand, "tcp")) \
+                    and not (cand >= 1024 and _held(cand, "udp")):
                 return cand
     return None
 

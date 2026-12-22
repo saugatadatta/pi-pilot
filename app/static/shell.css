@@ -702,3 +702,8 @@ textarea.cttext { width: 100%; height: min(420px, 55dvh); font-size: 12px; white
 .rows + .nsub { border-top: 1px solid var(--rowline); }
 #aboutTpl b a { color: var(--accent); text-decoration: none; }
 #aboutTpl b a:hover { text-decoration: underline; }
+
+/* About: a thank-you for each template list */
+#aboutTpl .thanks { display: inline-flex; align-items: center; gap: 7px; max-width: 46%; text-align: right; font-size: 13px; color: var(--muted); }
+#aboutTpl .thanks .ico { flex: none; width: 14px; height: 14px; color: var(--accent); }
+@media (max-width: 700px) { #aboutTpl > div { flex-wrap: wrap; } #aboutTpl .thanks { max-width: none; text-align: left; } }

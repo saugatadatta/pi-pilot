@@ -35,7 +35,7 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   under App Settings → Users → **Code (OTP) Required For** an admin can turn the code off per task, such as
   Containers, Services or Time Zone & Clock. All are on by default, and saving that choice always asks for a code.
 - **Deploy with Compose.** Paste or upload a compose file, name the deployment and press Check: Docker's own validator
-  runs on the server, plus checks for ports in use, container names, networks (driver, bridge name, overlapping
+  runs on the server, plus checks for ports in use (including ones only the host can see: host-network containers, WireGuard's kernel socket, and the ports a host-network service will open), container names, networks (driver, bridge name, overlapping
   subnets, clashes with the server's own network), fixed IP addresses (inside the subnet, not the gateway, not taken),
   volumes, folders the container can't write to, mounts that miss the image's own data folder (`/backup` vs `/backups`),
   unset variables, `$` signs in hashes, image tags, images with no build for the server's processor, and free disk space for the downloads. Missing folders

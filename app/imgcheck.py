@@ -158,6 +158,7 @@ def image_config(ref, arch="amd64", variant=""):
         # a single-processor image (no list): Docker would download it and then fail with "exec format error"
         ok = not a or a == arch or (arch == "arm" and a == "arm")
         return {"volumes": sorted((cf.get("Volumes") or {}).keys()), "user": str(cf.get("User") or ""), "arch_ok": ok,
+                "ports": sorted((cf.get("ExposedPorts") or {}).keys()), "env": [str(x) for x in cf.get("Env") or []][:200],
                 "platforms": [] if ok else ["/".join(x for x in (a, c.get("variant")) if x)],
                 "size": sum(int(x.get("size") or 0) for x in m.get("layers") or [])}
     except (urllib.error.URLError, OSError, ValueError, PermissionError, LookupError, KeyError, TypeError):

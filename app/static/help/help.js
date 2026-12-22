@@ -21,8 +21,9 @@ window.PP_HELP = [
         "**Pi Pilot menu** (top left): every server, App Settings, About and sign out. Press `Ctrl+K` to search servers.",
         "**Server tabs**: open as many servers as you like. The dot shows whether a server is reachable; the bubble counts its alerts.",
         "**Help** (the ? beside your initial): opens these pages at the screen you are on.",
-        "**Your account** (your initial, top right): your account, theme and sign out.",
-        "Inside a server: the **menu on the left** picks a screen; the **top bar** holds live speed, notifications, the terminal and the theme switch."] },
+        "**Theme** (the sun or moon, top right): switches between dark and light; your choice is remembered in this browser.",
+        "**Your account** (your initial, top right): your password, two-step sign-in and sign out.",
+        "Inside a server: the **menu on the left** picks a screen; the **top bar** holds live speed, notifications and the terminal."] },
       { h: "Your First Steps" },
       { steps: [
         "Open the **Pi Pilot menu** and choose **Add Server** (see [[add-server|Adding A Server]]).",
@@ -260,7 +261,7 @@ window.PP_HELP = [
       { p: "Closing the window doesn't stop a deploy, and **Run In Background** lets you carry on while a big image downloads. The spinning count beside **Deploy** reopens it. Every run is kept in the deployment's [[deployments|Deploy History]]." },
       { h: "What The Check Looks At" },
       { list: [
-        "**Ports**: free on the server and not taken by another container.",
+        "**Ports**: free on the server and not taken by another container. Pi Pilot also tries each port itself, so it catches ports Docker can't show: containers on the server's own network (`network_mode: host`) and kernel sockets such as a WireGuard interface. For a service on the host network, it checks the ports it will open: those its image declares and its port settings such as `PORT` or `WG_PORT`. A busy port gets the nearest free one as a fix.",
         "**Names**: no other container or deployment uses them.",
         "**Networks**: new ones can be made; existing ones exist. **Fixed IPs** are inside the network's range and not in use.",
         "**Volumes** and **folders**: they exist or can be made, and the container's user can write to them.",

@@ -103,7 +103,7 @@ async function openAbout() {
       <div><dt>Build</dt><dd>${a.build ? esc(a.build.slice(0, 7)) : "Local copy"}</dd></div>
       <div><dt>Licence</dt><dd>${esc(a.license)} · free to use, change and share, with no warranty</dd></div>
       <div><dt>Author</dt><dd>Saugata Datta + Opus 5.5</dd></div>
-      <div><dt>Website</dt><dd><a href="https://technochat.in/pi-pilot/" target="_blank" rel="noopener">Home</a> · <a href="https://technochat.in/tutorials/" target="_blank" rel="noopener">Tutorials</a></dd></div>
+      <div><dt>Website</dt><dd><a href="https://technochat.in/pi-pilot/" target="_blank" rel="noopener">Home</a></dd></div>
       <div><dt>GitHub</dt><dd><a href="${esc(a.repo)}" target="_blank" rel="noopener">${esc(a.repo.replace("https://", ""))}</a></dd></div>
       <div><dt>Python</dt><dd>${esc(a.python)}</dd></div>
     </dl>
@@ -207,8 +207,10 @@ function setTheme(t) {
 }
 function syncTheme() {
   const t = document.documentElement.dataset.theme;
-  $("#appMenu [data-theme-toggle] em").textContent = t === "dark" ? "Light Theme" : "Dark Theme";
-  $("#appMenu [data-theme-toggle] use").setAttribute("href", t === "dark" ? "#i-sun" : "#i-moon");
+  const tb = $("#themeTop"), next = t === "dark" ? "Light" : "Dark";
+  tb.dataset.tip = `Switch To ${next} Theme`;
+  tb.setAttribute("aria-label", `Switch to ${next.toLowerCase()} theme`);
+  $("use", tb).setAttribute("href", t === "dark" ? "#i-sun" : "#i-moon");
 }
 // the theme button inside a server tab saves the choice; the top bar and the other tabs follow it
 addEventListener("storage", e => {
@@ -362,7 +364,7 @@ async function loadSettings() {
   renderAccount();
   api("/api/about").then(a => {
     $("#aboutVer").textContent = `Version ${a.version}`; $("#aboutRepo").href = a.repo;
-    $("#aboutTpl").innerHTML = (a.templates || []).map(([n, by, u]) => `<div><span><b><a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a></b><small>${esc(by)}</small></span><span class="muted">Thank you</span></div>`).join("");
+    $("#aboutTpl").innerHTML = (a.templates || []).map(([n, by, u, thanks]) => `<div><span><b><a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a></b><small>${esc(by)}</small></span><span class="thanks"><svg class="ico"><use href="#i-heart"/></svg>${esc(thanks || "Thank you")}</span></div>`).join("");
     $("#aboutTplHead").hidden = !(a.templates || []).length;
   }).catch(() => {});
   if (ME.role !== "admin") { goSec("s-account"); return; }   // Read Only: their own account and the theme, nothing else

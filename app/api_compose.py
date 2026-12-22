@@ -395,9 +395,35 @@ def explain(text, i, name):
     elif c == "port":
         p = i["port"]
         ln = find_in(text, ["services", svc, "ports"], f"{p}:") or find_in(text, ["services", svc, "ports"], str(p))
-        who = f"{i['owner']} already uses port {p} on this server" if i["owner"] else f"Something on this server already listens on port {p} (a program, or a container on the host network)"
+        proto = i.get("proto") or "tcp"
+        hn = i.get("hostnet") or []
+        if i["owner"]:
+            who = f"{i['owner']} already uses port {p} on this server"
+        elif hn:
+            who = (f"Port {p}/{proto} is taken on this server. Docker can't show who has it, because "
+                   f"{', '.join(hn)} {'uses' if len(hn) == 1 else 'use'} the server's own network (network_mode: host)"
+                   + (", and a WireGuard interface's port doesn't even show among the server's open ports" if i.get("kernel") and proto == "udp" else ""))
+        elif i.get("kernel"):
+            who = (f"Port {p}/{proto} is taken on this server, though no program lists it: usually the kernel holds it, "
+                   "for example a WireGuard interface")
+        else:
+            who = f"Something on this server already listens on port {p}/{proto} (a program, or a container on the host network)"
         out.update(line=ln, title=f"Port {p} is already used", why=f"{who}, so {svc} couldn't start. Change the left number to a free port; the right one is the port inside the container.",
                    fix={"type": "port", "line": ln, "from": p, "to": i["free"], "label": f"Use {i['free']} Instead"} if i.get("free") and ln else None)
+    elif c == "port_host":
+        p, proto = i["port"], i.get("proto") or "tcp"
+        hn = i.get("hostnet") or []
+        who = (f"{i['owner']} already publishes it" if i.get("owner")
+               else f"{', '.join(hn)} on the server's own network may hold it" if hn
+               else "the kernel holds it, for example a WireGuard interface" if i.get("kernel")
+               else "a program on the server already listens on it")
+        out.update(line=key_line(text, ["services", svc, "network_mode"]) or key_line(text, ["services", svc]), title=f"{svc} would open port {p}/{proto}, which is taken",
+                   why=f"{svc} uses the server's own network (network_mode: host), so it opens its ports directly on the server "
+                       f"instead of publishing them. Port {p}/{proto} is one it opens"
+                       + (f" (its {i['var']} setting)" if i.get("var") else "") + f", and {who}. It would fail to start or "
+                       "fight over the port. "
+                       + (f"Set {i['var']} to a free port in the Environment tab, or stop the other one first." if i.get("var")
+                          else "Change the port in the app's own settings, or stop the other one first."))
     elif c == "port_dup":
         p = i["port"]
         out.update(line=find_in(text, ["services", svc, "ports"], f"{p}:"), title=f"Port {p} is used twice in this file",
@@ -547,7 +573,7 @@ PASSED = [("docker", "Compose File Valid", "Docker Compose read the file and fou
           ("dir", "Folders Writable", "Bind folders and files exist, or can be made, and the containers can write to them"),
           ("env", "Variables Set", "Every variable the file uses has a value"),
           ("img", "Images Found", "Every image and tag exists on its registry")]
-GROUP = {"port": "port", "port_dup": "port", "cname": "cname", "net_missing": "net", "net_shared": "net", "vol_missing": "vol", "vol_exists": "vol", "vol_perm": "vol", "bind_perm": "dir",
+GROUP = {"port": "port", "port_dup": "port", "port_host": "port", "cname": "cname", "net_missing": "net", "net_shared": "net", "vol_missing": "vol", "vol_exists": "vol", "vol_perm": "vol", "bind_perm": "dir",
          **{k: "net" for k in ("net_driver", "net_swarm", "net_ifname_bad", "net_ifname_used", "net_subnet_bad", "net_subnet_host", "net_gateway",
                                "net_range", "net_overlap", "net_route", "net_twin", "net_changed")},
          **{k: "ip" for k in ("ip_bad", "ip_scale", "ip_v6", "ip_nosubnet", "ip_outside", "ip_reserved", "ip_dup", "ip_taken", "ip_in_range")},

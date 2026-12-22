@@ -1545,6 +1545,7 @@ input.search.plainin { background-image: none; padding-left: 10px; }
 .iconbtn.danger, [data-act="stop"], [data-bulk="stop"], [data-dep="stop"], .iconbtn.dep-del, #btnPrune { --bc: var(--ic-red); }
 [data-act="start"], [data-bulk="start"], [data-dep="start"], #btnPull, #termBtn { --bc: var(--ic-green); }
 [data-act="restart"], [data-bulk="restart"], [data-dep="restart"], [data-bulk="pause"], #themeBtn { --bc: var(--ic-amber); }
+body.framed #themeBtn { display: none; }   /* inside Pi Pilot the theme icon sits at the window's top right */
 .iconbtn.au-btn, .iconbtn.au-rowbtn, .bell:not(#termBtn):not(#themeBtn) { --bc: var(--ic-pink); }
 .btn.au-btn { color: var(--ic-pink); }
 .iconbtn .ico, .bell .ico, .hamb .ico, .term-btns .ico { stroke-width: 2.6; }
