@@ -40,6 +40,26 @@ function readProcs(s) {
 const fmtMem = mb => mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : mb.toFixed(1) + " MB";
 const heat = (v, max) => v <= 0 ? "" : `background: rgba(var(--heat), ${Math.min(.24, .03 + v / max * .24).toFixed(3)})`;
 const sumk = (ps, k) => ps.reduce((a, p) => a + (p[k] || 0), 0);
+// Network And Ports: the network's name, then its address and each published port as a chip
+function ctNet(c, nets) {
+  const host = c.netmode === "host";
+  const name = host ? "HOST" : nets.map(n => n[0]).join(", ") || c.netmode || "–";
+  const ip = host ? "Server's own address" : nets.map(n => n[1]).filter(Boolean).join(", ");
+  // one chip per host port and reach; protocols and who can reach it are in the tooltip
+  const proto = x => String(x.container || "").includes("/") ? String(x.container).split("/").pop() : "tcp";
+  const groups = new Map();
+  for (const x of c.ports || []) { const k = `${x.host}|${x.scope || "all"}|${x.ip || ""}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
+  const list = [...groups.values()];
+  const chips = list.slice(0, 4).map(all => {
+    const x = all[0], sc = x.scope || "all";
+    const to = [...new Set(all.map(y => String(y.container).split("/")[0]))].join(", "), pr = [...new Set(all.map(proto))].sort().map(y => y.toUpperCase()).join(" and ");
+    const where = sc === "local" ? ` · this server only (${x.ip})` : sc === "addr" ? ` · only on ${x.ip || "one of the server's addresses"}` : "";
+    const tip = c.ports_live ? `Listening on ${x.host} · ${pr}${where}` : `${x.host} → ${to} · ${pr}${where}`;
+    return `<span class="pchip" data-tip="${esc(tip)}">${esc(x.host)}</span>`; }).join("")
+    + (list.length > 4 ? `<span class="pchip more" data-tip="${esc(list.slice(4).map(a => a[0].host).join(", "))}">+${list.length - 4}</span>` : "");
+  return `<span class="cn-name ${host ? "host" : ""}">${ico(host ? "chip" : "route")}<span>${esc(name)}</span></span>`
+    + `<span class="cn-line">${ip ? `<span class="cn-ip">${esc(ip)}</span>` : ""}${chips}</span>`;
+}
 function netOf(cg) { const n = LIVE.last?.cnet?.[cg]; return n ? (n[0] || 0) + (n[1] || 0) : null; }
 function pcells(cpu, mem, io, net, thr) {
   return `<td class="n" style="${heat(cpu, 20)}">${cpu.toFixed(1)}%</td><td class="n" style="${heat(mem, 350)}">${fmtMem(mem)}</td>
@@ -461,7 +481,7 @@ function renderCts() {
       <td><input type="checkbox" class="ck" data-ck="${esc(c.name)}" ${CT.sel.has(c.name) ? "checked" : ""} aria-label="Select ${esc(c.name)}"></td>
       <td><span class="name">${esc(c.name)}</span>${typeof stackTag === "function" ? stackTag(c) : ""}${self ? `<span class="lock" data-tip="This app. It can be restarted, not stopped.">${ico("lock")}</span>` : ""}${updBadge(c)}<span class="sub">${esc(c.image)}</span></td>
       <td>${run ? stOk("Running") : paused ? stWarn("Paused") : stOff(c.state === "exited" ? `Stopped (Exit ${c.exit})` : fmt.title(c.state))}<span class="sub2">${!run ? "–" : c.health ? (c.health === "healthy" ? "Healthy" : `<span class="warn">${esc(fmt.title(c.health))}</span>`) : '<span data-tip="This image has no health check, so only running or stopped is known.">No Health Check</span>'}</span></td>
-      <td><span class="mono" style="font-size:12px">${esc(c.netmode === "host" ? "host" : nets.map(n => n[0]).join(", ") || c.netmode)}</span><span class="sub">${c.netmode === "host" ? "Host Network" : esc(nets.map(n => n[1]).join(", "))}${c.ports?.length ? " · " + c.ports.map(p => ":" + p.host).join(" ") : ""}</span></td>
+      <td class="ctnet">${ctNet(c, nets)}</td>
       <td class="n">${run ? lv.cpu.toFixed(1) + "%" : "–"}</td><td class="n">${run ? fmtMem(lv.mem) : "–"}</td>
       <td class="n">${c.restarts ? `<span class="warn">${c.restarts}</span>` : 0}</td><td class="n">${run ? fmt.dur(Date.now() / 1000 - Date.parse(c.started) / 1000) : "–"}</td>
       <td class="acts"><span class="ct-act">
@@ -558,10 +578,12 @@ $("#ctDl").onclick = () => { if (CT.focus) location.href = sUrl(`/api/containers
 function renderCtLower() {
   const c = ctByName(CT.focus);
   $("#ctFilter").hidden = $("#followTabs").hidden = $("#ctDl").hidden = CT.tab !== "logs";
+  $("#ctMax").hidden = CT.tab !== "perf"; if (CT.tab !== "perf") ctFull(false);
   if (!c) { $("#logName").textContent = "–"; $("#logMeta").textContent = ""; $("#ctLog").innerHTML = ""; CT.es?.close(); CT.es = null; CT.shown = null; return; }
   $("#logName").textContent = c.name;
   $("#logMeta").textContent = `${c.image} · ${c.netmode === "host" ? "host network" : Object.entries(c.networks || {}).map(([n, ip]) => `${n} ${ip}`).join(", ")} · restart ${(POLICY[c.policy] || c.policy).toLowerCase()}`;
-  $("#ctLog").hidden = CT.tab !== "logs"; $("#ctFacts").hidden = CT.tab !== "details"; $("#ctUpd").hidden = CT.tab !== "updates";
+  $("#ctLog").hidden = CT.tab !== "logs"; $("#ctFacts").hidden = CT.tab !== "details"; $("#ctUpd").hidden = CT.tab !== "updates"; $("#ctPerf").hidden = CT.tab !== "perf";
+  if (CT.tab === "perf") { CT.es?.close(); CT.es = null; CT.shown = null; ctPerf(c, true); return; }
   if (CT.tab === "updates") { CT.es?.close(); CT.es = null; CT.shown = null; $("#ctUpd").innerHTML = typeof auLower === "function" ? auLower(c) : ""; return; }
   if (CT.tab === "logs") {
     const key = c.name + "|" + CT.filter;
@@ -737,6 +759,129 @@ async function cleanStart(pick) {
 }
 onLive(() => { if (current === "containers" && !menu.classList.contains("on") && CT.list.length) { const scroll = $("#ctBody").closest(".panel")?.scrollTop; renderCtsLiveCells(); void scroll; } });
 // Only the live numbers change each second; rebuilding the whole table would reset checkboxes and hover.
+// ----- one container's live graphs: CPU, memory, disk, network -----
+// Figures come from the server's sampler (per container totals) and its last minute of history.
+const LOCC = ["--c-net", "--c-read", "--c-mem", "--c-disk", "--c-power", "--c-cpu"];   // one colour per Cloudflare DC
+function ctPerf(c, rebuild) {
+  const box = $("#ctPerf"); if (!box || !c) return;
+  if (c.state !== "running") { box.innerHTML = `<div class="ctp-empty">${esc(c.name)} isn't running, so there's nothing to measure.</div>`; CT.perfFor = null; return; }
+  const host = c.netmode === "host", cg = "c:" + c.id, key = (v, t) => `<span class="key" data-tip="${t}"><i style="background:${css(v)}"></i><em>${t}</em></span>`;
+  // cloudflared on the server's network: the tunnel's own counters stand in for the network graph
+  const cf = host ? LIVE.last?.cft?.[cg] : null, tun = !!cf, locs = tun && cf[0] != null ? Object.keys(cf[8] || {}) : [];
+  // WireGuard: a host-network container that owns a WireGuard interface's listening port (wg-easy owns 51820)
+  const wgE = !tun && host ? Object.entries(LIVE.last?.wg || {}).find(([, x]) => x.port && (c.ports || []).some(p => p.container === `${x.port}/udp`)) : null;
+  const wgi = wgE?.[0], wg = wgE?.[1], wpeers = wg?.peers ? wg.peers.filter(p => (p[3] != null && p[3] < 180) || p[1] + p[2] > 0).map(p => p[0]).sort() : [];
+  const pk = c.name + (tun ? "|t|" + locs.join(",") : wg ? "|w|" + wpeers.join(",") : "");
+  if (rebuild || CT.perfFor !== pk) {
+    CT.perfFor = pk;
+    // one line per title: name, colour key, any details, the current value; what doesn't fit hides (CSS)
+    const cell = (id, title, keys, extra = "") => `<div class="ctp"><div class="gcap"><span class="ctp-t"><b>${title}</b>${keys}</span>${extra}<span class="ctp-v" id="${id}V"></span></div><svg class="g ctp-g" id="${id}"></svg></div>`;
+    box.innerHTML = `<div class="ctp-head" id="ctpHead"></div>` + cell("cpG", "CPU", "") + cell("cmG", "Memory", c.mem_limit ? `<span class="ctp-lim">limit ${fmt.bytes(c.mem_limit)}</span>` : "")
+      + cell("cdG", "Disk", key("--c-read", "Read") + key("--c-disk", "Write"))
+      + (tun ? cell("cnG", "Tunnel", key("--c-read", "In") + key("--c-net", "Out"), `<span class="ctp-ov" id="cnF"></span>`)
+        + (locs.length ? `<div class="ctp ctp-locs"><div class="gcap"><span><b>Tunnel By DC</b>${locs.map((l, i) => `<span class="key ctp-lkey"><i style="background:${css(LOCC[i % LOCC.length])}"></i><b>${esc(l.toUpperCase())}</b><span id="clV${i}"></span><span class="ctp-lx" id="clX${i}"></span></span>`).join("")}</span><span class="ctp-v">In and out, per Cloudflare DC</span></div><svg class="g ctp-g" id="clG"></svg></div>` : "")
+        : wg ? cell("cnG", "WireGuard", key("--c-read", "In") + key("--c-net", "Out"), `<span class="ctp-ov" id="cnF"></span>`)
+          + (wpeers.length ? `<div class="ctp ctp-locs"><div class="gcap"><span><b>WireGuard By Peer</b>${wpeers.map((l, i) => `<span class="key ctp-lkey"><i style="background:${css(LOCC[i % LOCC.length])}"></i><b>${esc(l)}</b><span id="clV${i}"></span><span class="ctp-lx" id="clX${i}"></span></span>`).join("")}</span><span class="ctp-v">In and out, per connected peer</span></div><svg class="g ctp-g" id="clG"></svg></div>` : "")
+        : host ? `<div class="ctp"><div class="gcap"><span><b>Network</b></span></div><div class="ctp-note">${ico("chip")}<span><span>Uses the server's own network, so its traffic can't be told apart from the server's.</span><a href="#performance" class="ctp-go" data-goperf="net">${ico("activity")}Open the Server's Network Graph</a></span></div></div>`
+              : cell("cnG", "Network", key("--c-read", "In") + key("--c-net", "Out")));
+  }
+  if (document.body.classList.contains("ctp-full")) ctpHead(c);
+  const H = LIVE.hist || [], at = (s, k, i) => s[k]?.[cg]?.[i] ?? null, mb = 1048576;
+  const cpu = H.map(s => at(s, "cst", 0)), mem = H.map(s => at(s, "cst", 1));
+  const rd = H.map(s => (at(s, "cst", 2) ?? 0) / mb), wr = H.map(s => (at(s, "cst", 3) ?? 0) / mb);
+  const nums = a => a.filter(v => v != null), top = (a, f) => Math.max(f, ...nums(a)) * 1.2, val = (id, t) => { const e = $("#" + id + "V"); if (e) e.innerHTML = t; }, w = t => `<i class="w"> ${t}</i>`;
+  const lc = last(nums(cpu)) ?? 0, lm = last(nums(mem)) ?? 0;
+  drawSvg($("#cpG"), [[cpu, "--c-cpu"]], Math.min(100, top(cpu, 2)), { n: N, names: ["CPU"], fmt: v => v.toFixed(1) + " %" }); val("cpG", lc.toFixed(1) + " %");
+  drawSvg($("#cmG"), [[mem, "--c-mem"]], top(mem, 16), { n: N, names: ["Memory"], fmt: v => fmtMem(v) }); val("cmG", fmtMem(lm));
+  drawSvg($("#cdG"), [[rd, "--c-read", false], [wr, "--c-disk"]], top([...rd, ...wr], .05), { n: N, names: ["Read", "Write"], fmt: v => fmt.rate(v * mb) });
+  val("cdG", `${fmt.rate((last(rd) || 0) * mb)}${w("read")} · ${fmt.rate((last(wr) || 0) * mb)}${w("write")}`);
+  if (tun) {
+    const bytes = cf[0] != null;   // QUIC tunnels count bytes; an http2 tunnel only counts requests
+    if (bytes) {
+      const rx = H.map(s => (at(s, "cft", 0) ?? 0) / mb), tx = H.map(s => (at(s, "cft", 1) ?? 0) / mb);
+      drawSvg($("#cnG"), [[rx, "--c-read", false], [tx, "--c-net"]], top([...rx, ...tx], .0002), { n: N, names: ["In", "Out"], fmt: v => fmt.rate(v * mb) });
+      val("cnG", `${fmt.rate(cf[0])}${w("in")} · ${fmt.rate(cf[1])}${w("out")}`);
+    } else {
+      const rq = H.map(s => at(s, "cft", 3) ?? 0);
+      drawSvg($("#cnG"), [[rq, "--c-net"]], top(rq, 1), { n: N, names: ["Requests"], fmt: v => v.toFixed(1) + "/s" });
+      val("cnG", `${cf[3].toFixed(1)} requests/s`);
+    }
+    if (locs.length) {
+      const lines = locs.map((l, i) => [H.map(s => { const x = s.cft?.[cg]?.[8]?.[l]; return x ? (x[0] + x[1]) / mb : 0; }), LOCC[i % LOCC.length], false]);
+      drawSvg($("#clG"), lines, top(lines.flatMap(x => x[0]), .0002), { n: N, names: locs.map(l => l.toUpperCase()), fmt: v => fmt.rate(v * mb) });
+      locs.forEach((l, i) => {
+        const x = cf[8][l], e = $("#clV" + i);
+        if (e) { e.textContent = fmt.rate(x[0] + x[1]); e.parentElement.dataset.tip = `${l.toUpperCase()}: ${fmt.rate(x[0])} in · ${fmt.rate(x[1])} out · ${x[3]} ${x[3] === 1 ? "connection" : "connections"}${x[2] != null ? ` · ${x[2]} ms round trip` : ""}`; }
+        const m = $("#clX" + i); if (m) m.textContent = `· ${x[3]} conn${x[2] != null ? ` · ${x[2]} ms` : ""}`;
+      });
+    }
+    const f = $("#cnF");
+    // the tunnel's details, in a row between its title and its graph
+    if (f) f.innerHTML = [
+      `<span class="c-conn" data-tip="Tunnel connections to Cloudflare${locs.length ? "" : `: ${esc((cf[6] || []).join(", ").toUpperCase())}`}"><b>${cf[2]}</b> ${cf[2] === 1 ? "conn" : "conns"}</span>`,
+      cf[5] != null ? `<span class="c-ms" data-tip="Round trip to Cloudflare"><b>${cf[5]}</b> ms</span>` : "",
+      bytes ? `<span class="c-req" data-tip="Requests through the tunnel"><b>${cf[3].toFixed(1)}</b> req/s</span>` : "",
+      `<span class="c-err ${cf[4] ? "bad" : ""}" data-tip="Failed requests since cloudflared started"><b>${cf[4]}</b> ${cf[4] === 1 ? "error" : "errors"}</span>`,
+      cf[7] ? `<span class="c-ver" data-tip="cloudflared's version">v${esc(cf[7])}</span>` : ""].join("");
+  } else if (wg) {
+    const ago = v => v == null ? "never" : v < 90 ? `${v} s ago` : v < 5400 ? `${Math.round(v / 60)} min ago` : `${Math.round(v / 3600)} h ago`;
+    const rx = H.map(s => (s.wg?.[wgi]?.rx ?? 0) / mb), tx = H.map(s => (s.wg?.[wgi]?.tx ?? 0) / mb);
+    drawSvg($("#cnG"), [[rx, "--c-read", false], [tx, "--c-net"]], top([...rx, ...tx], .0002), { n: N, names: ["In", "Out"], fmt: v => fmt.rate(v * mb) });
+    val("cnG", `${fmt.rate(wg.rx)}${w("in")} · ${fmt.rate(wg.tx)}${w("out")}`);
+    const peer = (s, ip) => s.wg?.[wgi]?.peers?.find(p => p[0] === ip);
+    if (wpeers.length) {
+      const lines = wpeers.map((ip, i) => [H.map(s => { const x = peer(s, ip); return x ? (x[1] + x[2]) / mb : 0; }), LOCC[i % LOCC.length], false]);
+      drawSvg($("#clG"), lines, top(lines.flatMap(x => x[0]), .0002), { n: N, names: wpeers, fmt: v => fmt.rate(v * mb) });
+      wpeers.forEach((ip, i) => {
+        const x = peer(LIVE.last, ip) || [ip, 0, 0, null], e = $("#clV" + i);
+        if (e) { e.textContent = fmt.rate(x[1] + x[2]); e.parentElement.dataset.tip = `${ip}: ${fmt.rate(x[1])} in · ${fmt.rate(x[2])} out · last handshake ${ago(x[3])}`; }
+        const m = $("#clX" + i); if (m) m.textContent = "· " + ago(x[3]);
+      });
+    }
+    const hs = (wg.peers || []).map(p => p[3]).filter(v => v != null), f = $("#cnF");
+    // the interface's details, in the title row like the tunnel's
+    if (f) f.innerHTML = [
+      wg.n != null ? `<span class="c-err ${wg.act ? "" : "bad"}" data-tip="Peers with a handshake in the last 3 minutes, of all peers set up"><b>${wg.act}</b>/${wg.n} active</span>` : "",
+      hs.length ? `<span class="c-ms" data-tip="The most recent handshake with any peer"><b>${ago(Math.min(...hs))}</b></span>` : "",
+      `<span class="c-conn" data-tip="WireGuard interface and its listening port"><b>${esc(wgi)}</b> :${wg.port}</span>`].join("");
+  } else if (!host) {
+    const rx = H.map(s => (at(s, "cnet", 0) ?? 0) / mb), tx = H.map(s => (at(s, "cnet", 1) ?? 0) / mb);
+    drawSvg($("#cnG"), [[rx, "--c-read", false], [tx, "--c-net"]], top([...rx, ...tx], .01), { n: N, names: ["In", "Out"], fmt: v => fmt.rate(v * mb) });
+    val("cnG", `${fmt.rate((last(rx) || 0) * mb)}${w("in")} · ${fmt.rate((last(tx) || 0) * mb)}${w("out")}`);
+  }
+}
+// ----- full screen: the graphs fill the window, under the container's details -----
+function ctFull(on) {
+  const was = document.body.classList.contains("ctp-full");
+  if (on === was) return;
+  document.body.classList.toggle("ctp-full", on);
+  const b = $("#ctMax"); b.dataset.tip = on ? "Exit Full Screen (Esc)" : "Full Screen"; b.setAttribute("aria-label", b.dataset.tip);
+  b.querySelector("use").setAttribute("href", on ? "#i-shrink" : "#i-expand");
+  const c = ctByName(CT.focus); if (c) ctPerf(c, true);   // graphs redraw at their new size
+}
+function ctpHead(c) {
+  const h = $("#ctpHead"); if (!h) return;
+  const run = c.state === "running", t0 = Date.parse(c.started) / 1000, lv = run ? ctLive(c) : null;
+  const tile = (ico, tone, k, v, sub, cls = "", tip = "") =>
+    `<div class="cph ${cls}"${(tip = tip || String(sub).replace(/<[^>]*>/g, "")) ? ` data-tip="${esc(tip)}"` : ""}><span class="cph-i" style="--t:${css(tone)}"><svg class="ico"><use href="#i-${ico}"/></svg></span><div class="cph-b"><span class="cph-k">${k}</span><span class="cph-v">${v}</span><span class="cph-s">${sub}</span></div></div>`;
+  const health = !run ? (c.exit != null ? `Exit code ${c.exit}` : "Not running") : !c.health ? "No health check" : c.health === "healthy" ? `<span class="ok">Healthy</span>` : `<span class="warn">${esc(fmt.title(c.health))}</span>`;
+  const memLim = c.mem_limit ? c.mem_limit / 1048576 : 0, memPct = lv && memLim ? Math.round(lv.mem / memLim * 100) : null;
+  const stackV = c.compose ? esc(c.compose) : "None", stackS = c.compose ? (c.service ? `Service ${esc(c.service)}` : "Compose") : "Started on its own";
+  h.innerHTML = `<div class="ctph">${[
+    tile("power", run ? "--ok" : "--bad", "Status", run ? stOk("Running") : stOff(fmt.title(c.state)), health),
+    tile("clock", "--info", "Uptime", run ? fmt.dur(Date.now() / 1000 - t0) : "–", run && t0 ? `Since ${new Date(t0 * 1000).toDateString() === new Date().toDateString() ? fmt.clock(t0) : new Date(t0 * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : "", "", run && t0 ? new Date(t0 * 1000).toLocaleString() : ""),
+    tile("chip", "--c-cpu", "CPU", lv ? lv.cpu.toFixed(1) + " %" : "–", c.cpus ? `Limit ${c.cpus} CPUs` : "No limit"),
+    tile("gauge", "--c-mem", "Memory", lv ? fmtMem(lv.mem) : "–", memLim ? `${memPct ?? "–"} % of ${fmtMem(memLim)}` : "No limit"),
+    tile("restart", c.restarts ? "--warn" : "--muted", "Restarts", c.restarts ? `<span class="warn">${c.restarts}</span>` : "0", `Policy ${esc(POLICY[c.policy] || c.policy || "–")}`),
+    tile("archive", "--accent", "Stack", stackV, stackS),
+    tile("drive", "--c-disk", "Storage", `${c.mounts} mount${c.mounts === 1 ? "" : "s"}`, `${c.env} setting${c.env === 1 ? "" : "s"}`),
+    tile("route", "--c-net", "Network And Ports", `<span class="ctnet">${ctNet(c, Object.entries(c.networks || {}))}</span>`, "", "wide"),
+  ].join("")}</div>`;
+}
+$("#ctMax").onclick = () => ctFull(!document.body.classList.contains("ctp-full"));
+document.addEventListener("keydown", e => { if (e.key === "Escape" && document.body.classList.contains("ctp-full") && !document.querySelector(".scrim.on, .menu.on")) ctFull(false); });
+$("#ctPerf").addEventListener("click", e => { const a = e.target.closest("[data-goperf]"); if (!a) return; e.preventDefault(); perfSel = a.dataset.goperf; remember("perf", perfSel); go("performance"); });
+onLive(() => { if (current === "containers" && CT.tab === "perf" && !$("#ctPerf").hidden) ctPerf(ctByName(CT.focus)); });
 function renderCtsLiveCells() {
   $$("#ctBody tr[data-ct]").forEach(tr => {
     const c = ctByName(tr.dataset.ct); if (!c || c.state !== "running") return;

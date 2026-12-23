@@ -91,10 +91,10 @@
         <div class="ct-grip" id="ctGrip" data-tip="Drag to make the log taller or shorter"></div>
         <div class="loghead">
           <div class="who"><b id="logName">–</b><span id="logMeta"></span></div>
-          <div class="btns"><div class="tabs" id="ctTabs"><button class="on" data-ct="logs">Logs</button><button data-ct="details">Details</button><button data-ct="updates">Updates</button></div>
-            <input class="search" style="width:200px" id="ctFilter" placeholder="Filter Lines"><div class="tabs" id="followTabs"><button class="on" data-f="1">Follow</button><button data-f="0">Pause</button></div><button class="btn sm" id="ctDl">Download</button></div>
+          <div class="btns"><div class="tabs" id="ctTabs"><button class="on" data-ct="logs">Logs</button><button data-ct="details">Details</button><button data-ct="perf">Performance</button><button data-ct="updates">Updates</button></div>
+            <input class="search" style="width:200px" id="ctFilter" placeholder="Filter Lines"><div class="tabs" id="followTabs"><button class="on" data-f="1">Follow</button><button data-f="0">Pause</button></div><button class="btn sm" id="ctDl">Download</button><button class="btn sm icon ctmax" id="ctMax" type="button" hidden data-tip="Full Screen" aria-label="Full Screen"><svg class="ico"><use href="#i-expand"/></svg></button></div>
         </div>
-        <div class="logbody"><div class="console" id="ctLog"></div><div class="facts" id="ctFacts" hidden></div><div class="au-lowerwrap" id="ctUpd" hidden></div></div>
+        <div class="logbody"><div class="console" id="ctLog"></div><div class="facts" id="ctFacts" hidden></div><div class="ctperf" id="ctPerf" hidden></div><div class="au-lowerwrap" id="ctUpd" hidden></div></div>
       </div>
     </div>
   </section>
@@ -286,6 +286,7 @@
       </div>
     </div>
   </section>
+<button class="term-restore" id="termRestore" type="button" hidden data-tip="Show Terminal"><svg class="ico"><use href="#i-terminal"/></svg><span>Terminal</span><span class="tr-n" id="termRestoreN">1</span><svg class="ico tr-up"><use href="#i-chev"/></svg></button>
 <section class="term" id="term" hidden>
     <div class="term-grip" id="termGrip" data-tip="Drag To Resize"></div>
     <div class="term-bar">
@@ -430,7 +431,7 @@
 <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
   <symbol id="i-popout" viewBox="0 0 24 24"><path d="M14 3h7v7M21 3l-9 9M19 14v7H3V5h7"/></symbol>
-  <symbol id="i-max" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></symbol><symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol><symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
   <symbol id="i-restore" viewBox="0 0 24 24"><path d="M8 8h12v12H8zM4 16V4h12"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-checks" viewBox="0 0 24 24"><path d="m2 12.5 4.5 4.5L15 7.5M10.5 15.5l1.5 1.5 9.5-9.5"/></symbol>

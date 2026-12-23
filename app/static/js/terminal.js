@@ -112,11 +112,27 @@ function closeSession(i, quiet) {
   const s = TM.list[i]; if (!s) return;
   s.es?.close(); clearTimeout(s.retryT); if (!s.ended) api(`/api/term/${s.id}/close`, {}).catch(() => {});
   s.term.dispose(); s.el.remove(); TM.list.splice(i, 1);
-  if (!TM.list.length) { if (!quiet) hideDock(); TM.active = -1; renderTabs(); return; }
+  if (!TM.list.length) { if (!quiet) hideDock(); TM.active = -1; renderTabs(); termRestoreBtn(); return; }
   activate(Math.min(TM.active, TM.list.length - 1));
 }
-function showDock() { $("#term").hidden = false; document.body.classList.add("termopen"); requestAnimationFrame(() => { const s = TM.list[TM.active]; if (s) { try { s.fit.fit(); } catch { /* */ } s.term.focus(); } }); }
-function hideDock() { $("#term").hidden = true; $("#term").classList.remove("max"); document.body.classList.remove("termopen"); }
+// Opened on the Containers screen, the dock takes the space of the log panel below the list,
+// unless its height was dragged by hand.
+function coverLog() {
+  if (TM.userH || isPhone() || $("#term").classList.contains("max")) return;
+  const lp = $("#ctLog")?.closest(".panel");
+  if (!lp || !lp.offsetParent) return;
+  const r = lp.getBoundingClientRect(); if (r.height < 80) return;
+  $("#term").style.setProperty("--th", Math.max(220, Math.min(innerHeight - 140, Math.round(innerHeight - r.top))) + "px");
+  document.body.classList.add("term-cover");   // the log panel steps aside while the shell is open
+}
+function termRestoreBtn() {
+  const b = $("#termRestore"); if (!b) return;
+  b.hidden = !($("#term").hidden && TM.list.length && !TM.popout);
+  $("#termRestoreN").textContent = TM.list.length;
+  b.dataset.tip = `Show Terminal · ${TM.list.length} session${TM.list.length === 1 ? "" : "s"} running`;
+}
+function showDock() { if ($("#term").hidden) coverLog(); $("#term").hidden = false; document.body.classList.add("termopen"); termRestoreBtn(); requestAnimationFrame(() => { const s = TM.list[TM.active]; if (s) { try { s.fit.fit(); } catch { /* */ } s.term.focus(); } }); }
+function hideDock() { $("#term").hidden = true; $("#term").classList.remove("max"); document.body.classList.remove("termopen", "term-cover"); termRestoreBtn(); }
 // Opens the dock: a container shell, a root shell, or the first Pi session.
 function openTerm(kind = "pi", name) {
   if (kind === "ct") return pickShell(name);
@@ -204,7 +220,8 @@ $("#termKeys").addEventListener("click", e => {
 });
 $("#termClear").onclick = () => { const s = TM.list[TM.active]; if (s) { s.term.clear(); s.term.focus(); } };
 $("#termMax").onclick = () => { const on = $("#term").classList.toggle("max"); $("#termMax use").setAttribute("href", on ? "#i-restore" : "#i-max"); $("#termMax").dataset.tip = on ? "Restore Size" : "Maximise"; activate(TM.active); };
-$("#termMin").onclick = () => { hideDock(); toast("Terminal hidden · sessions keep running"); };
+$("#termMin").onclick = () => { hideDock(); toast("Terminal hidden · sessions keep running. Bring it back with Terminal at the bottom right."); };
+$("#termRestore").onclick = () => { showDock(); activate(TM.active < 0 ? 0 : TM.active); };
 $("#termClose").onclick = () => confirmDo("Close All Terminal Sessions?", `<p>Ends every open session. Anything still running in them, such as a <span class="mono">docker logs -f</span> or an editor, is stopped.</p><ul><li>To keep them running, use Hide instead.</li></ul>`, "Close Sessions", "btn solid-danger", async () => { while (TM.list.length) closeSession(0, true); hideDock(); toast("All terminal sessions closed"); });
 $("#termPop").onclick = () => {
   const s = TM.list[TM.active]; if (!s) return;
@@ -212,7 +229,7 @@ $("#termPop").onclick = () => {
   if (!w) toast("The browser blocked the new window", "bad");
 };
 $("#termGrip").addEventListener("pointerdown", e => {
-  const t = $("#term"), y0 = e.clientY, h0 = t.offsetHeight; t.classList.add("drag"); t.classList.remove("max");
+  const t = $("#term"), y0 = e.clientY, h0 = t.offsetHeight; t.classList.add("drag"); t.classList.remove("max"); TM.userH = true;
   const mv = ev => { t.style.setProperty("--th", Math.max(160, Math.min(innerHeight - 140, h0 + (y0 - ev.clientY))) + "px"); };
   const up = () => { t.classList.remove("drag"); removeEventListener("pointermove", mv); removeEventListener("pointerup", up); activate(TM.active); };
   addEventListener("pointermove", mv); addEventListener("pointerup", up);
@@ -230,5 +247,6 @@ async function restoreTerms() {
       if (i < 0) { document.body.innerHTML = `<p style="padding:24px;font:14px system-ui">That terminal session has ended.</p>`; return; }
       showDock(); $("#term").classList.add("max"); activate(i); document.title = TM.list[i].title + " · Pi Pilot";
     } else if (TM.list.length) TM.active = 0;
+    termRestoreBtn();
   } catch { /* the dock works without them */ }
 }

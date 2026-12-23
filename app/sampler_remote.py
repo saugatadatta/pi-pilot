@@ -1,7 +1,7 @@
 # Pi Pilot live reader. Sent over SSH to the Pi's own python3 on stdin and run
 # as root (sudo), so it can read every process's I/O. Prints one JSON line per
 # interval. It only reads /proc, /sys and two vcgencmd values; it changes nothing.
-import json, os, subprocess, sys, time
+import json, os, struct, subprocess, sys, time
 
 INTERVAL = float(sys.argv[1]) if len(sys.argv) > 1 else 1.0
 HZ = os.sysconf("SC_CLK_TCK")
@@ -292,8 +292,263 @@ def ppid_of(pid):
 
 prev = {}
 pcache = {}      # pid -> (start, cg, cmd)
+cgpath = {}      # container -> its cgroup folder
 tick = 0
 SLOW = {}
+
+
+# ----- cloudflared on the host network: its own counters, read from its metrics port -----
+# Its traffic can't be told apart from the server's, but cloudflared counts what goes through the tunnel.
+# Only numbers, Cloudflare location codes and its version leave here; never tunnel ids or addresses.
+def _ns(pid):
+    try:
+        return os.readlink(f"/proc/{pid}/ns/net")
+    except OSError:
+        return ""
+
+
+CFPORT = {}      # container -> (pid, "ip:port" of its metrics server, when to look again)
+
+
+def cf_port(pid):
+    """The address cloudflared's metrics answer on: a TCP port it listens on (20241 to 20245 first)."""
+    inos = set()
+    try:
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            try:
+                ln = os.readlink(f"/proc/{pid}/fd/{fd}")
+            except OSError:
+                continue
+            if ln.startswith("socket:["):
+                inos.add(ln[8:-1])
+    except OSError:
+        return None
+    found = []
+    for path, v6 in (("/proc/net/tcp", False), ("/proc/net/tcp6", True)):
+        for ln in rd(path).splitlines()[1:]:
+            f = ln.split()
+            if len(f) > 9 and f[3] == "0A" and f[9] in inos:
+                hexip, port = f[1].split(":")
+                port = int(port, 16)
+                zero = set(hexip) == {"0"}
+                if v6:
+                    ip = "[::1]" if zero else None
+                else:
+                    ip = "127.0.0.1" if zero else ".".join(str(int(hexip[i:i + 2], 16)) for i in (6, 4, 2, 0))
+                if ip:
+                    found.append((0 if 20241 <= port <= 20245 else 1, f"{ip}:{port}"))
+    return sorted(found)[0][1] if found else None
+
+
+def cf_read(addr):
+    import urllib.request
+    with urllib.request.urlopen(f"http://{addr}/metrics", timeout=0.4) as r:
+        text = r.read(400000).decode("utf-8", "replace")
+    v = {"rx": 0, "tx": 0, "quic": False, "conns": 0, "req": 0, "err": 0, "rtt": [], "locs": set(), "ver": "",
+         "c": {}, "at": {}}   # per connection: [rx, tx, rtt]; connection -> location
+    for ln in text.splitlines():
+        if not ln or ln[0] == "#":
+            continue
+        name, _, rest = ln.partition("{") if "{" in ln.split(" ")[0] else (ln.split(" ")[0], "", "")
+        try:
+            val = float(ln.rsplit(" ", 1)[1])
+        except (IndexError, ValueError):
+            continue
+        ci = _re.search(r'(?:conn_index|connection_id)="(\d{1,3})"', rest)
+        ci = ci.group(1) if ci else None
+        if name == "quic_client_receive_bytes":
+            v["rx"] += val; v["quic"] = True
+            if ci: v["c"].setdefault(ci, [0, 0, None])[0] = val
+        elif name == "quic_client_sent_bytes":
+            v["tx"] += val; v["quic"] = True
+            if ci: v["c"].setdefault(ci, [0, 0, None])[1] = val
+        elif name == "cloudflared_tunnel_ha_connections":
+            v["conns"] = int(val)
+        elif name == "cloudflared_tunnel_total_requests":
+            v["req"] = val
+        elif name == "cloudflared_tunnel_request_errors":
+            v["err"] = int(val)
+        elif name == "quic_client_smoothed_rtt":
+            v["rtt"].append(val)
+            if ci: v["c"].setdefault(ci, [0, 0, None])[2] = val
+        elif name == "cloudflared_tunnel_server_locations" and val:
+            m = _re.search(r'edge_location="([a-z0-9]{2,8})"', rest)
+            if m:
+                v["locs"].add(m.group(1))
+                if ci: v["at"][ci] = m.group(1)
+        elif name == "build_info":
+            m = _re.search(r'(?:^|,)version="([0-9A-Za-z.\-]{1,20})"', rest)
+            if m:
+                v["ver"] = m.group(1)
+    return v
+
+
+def cf_sample(cands, dt):
+    out, pc, new = {}, prev.get("cft", {}), {}
+    for cg, pid in cands.items():
+        old = CFPORT.get(cg)
+        if old and old[0] == pid and (old[1] or tick < old[2]):
+            addr = old[1]           # known, or none found lately: look again every 30 samples
+        else:
+            addr = cf_port(pid)
+        CFPORT[cg] = (pid, addr, tick + 30)
+        if not addr:
+            continue
+        try:
+            v = cf_read(addr)
+        except Exception:
+            CFPORT[cg] = (pid, None, tick + 30)   # not answering: find its port again later
+            continue
+        new[cg] = (v["rx"], v["tx"], v["req"], {k: c[:2] for k, c in v["c"].items()})
+        p = pc.get(cg)
+        rate = (lambda i: max(0, round((new[cg][i] - p[i]) / dt, 2)) if p else 0)
+        rtt = round(sum(v["rtt"]) / len(v["rtt"]), 1) if v["rtt"] else None
+        # by Cloudflare location: traffic, round trip and how many of the connections go there
+        byloc = {}
+        for k, c in v["c"].items():
+            loc = v["at"].get(k)
+            if not loc:
+                continue
+            pk = p[3].get(k) if p and len(p) > 3 else None
+            b = byloc.setdefault(loc, [0.0, 0.0, [], 0])
+            if pk:   # a reconnected connection starts its counters again: no negative rates
+                b[0] += max(0, c[0] - pk[0]) / dt
+                b[1] += max(0, c[1] - pk[1]) / dt
+            if c[2] is not None:
+                b[2].append(c[2])
+            b[3] += 1
+        locs = {loc: [round(b[0], 1), round(b[1], 1), round(sum(b[2]) / len(b[2]), 1) if b[2] else None, b[3]]
+                for loc, b in sorted(byloc.items())[:8]}
+        out[cg] = [rate(0) if v["quic"] else None, rate(1) if v["quic"] else None, v["conns"], rate(2), v["err"], rtt,
+                   sorted(v["locs"])[:8], v["ver"], locs]
+    prev["cft"] = new
+    for cg in list(CFPORT):
+        if cg not in cands:
+            del CFPORT[cg]
+    return out
+
+
+# ----- WireGuard: interface traffic and each peer, straight from the kernel (netlink), no `wg` tool needed -----
+# Leaves here: interface name, listening port, and per peer its VPN address, traffic and handshake age.
+# Never keys, never a peer's public address.
+WG = {"ifs": [], "fam": None, "sock": None, "seq": 0}
+
+
+def _nla(t, data):
+    ln = 4 + len(data)
+    return struct.pack("HH", ln, t) + data + b"\0" * ((4 - ln % 4) % 4)
+
+
+def _attrs(buf):
+    out, i = [], 0
+    while i + 4 <= len(buf):
+        ln, t = struct.unpack_from("HH", buf, i)
+        if ln < 4:
+            break
+        out.append((t & 0x3FFF, buf[i + 4:i + ln]))
+        i += (ln + 3) & ~3
+    return out
+
+
+def _genl(fam, cmd, flags, payload):
+    s = WG["sock"]
+    if s is None:
+        import socket
+        s = WG["sock"] = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 16)
+        s.settimeout(0.5)
+        s.bind((0, 0))
+    WG["seq"] += 1
+    msg = struct.pack("BBH", cmd, 1, 0) + payload
+    s.send(struct.pack("IHHII", 16 + len(msg), fam, flags, WG["seq"], 0) + msg)
+    res = []
+    while True:
+        data = s.recv(1 << 20)
+        i = 0
+        while i + 16 <= len(data):
+            ln, typ = struct.unpack_from("IH", data, i)
+            if typ == 3:
+                return res
+            if typ == 2:
+                err = struct.unpack_from("i", data, i + 16)[0]
+                if err:
+                    raise OSError(-err, "netlink")
+                return res
+            res.append(data[i + 20:i + ln])
+            i += (ln + 3) & ~3
+        if not flags & 0x300:
+            return res
+
+
+def _wg_device(ifc):
+    if WG["fam"] is None:
+        for m in _genl(0x10, 3, 1, _nla(2, b"wireguard\0")):
+            for t, v in _attrs(m):
+                if t == 1:
+                    WG["fam"] = struct.unpack("H", v[:2])[0]
+    port, peers = None, []
+    for m in _genl(WG["fam"], 0, 1 | 0x300, _nla(2, ifc.encode() + b"\0")):
+        for t, v in _attrs(m):
+            if t == 6:
+                port = struct.unpack("H", v[:2])[0]
+            elif t == 8:
+                for _, pv in _attrs(v):
+                    p = {"key": None, "hs": 0, "rx": 0, "tx": 0, "ip": ""}
+                    for pt, x in _attrs(pv):
+                        if pt == 1:
+                            p["key"] = x[:32]
+                        elif pt == 6:
+                            p["hs"] = struct.unpack("q", x[:8])[0]
+                        elif pt == 7:
+                            p["rx"] = struct.unpack("Q", x[:8])[0]
+                        elif pt == 8:
+                            p["tx"] = struct.unpack("Q", x[:8])[0]
+                        elif pt == 9 and not p["ip"]:
+                            for _, ai in _attrs(x):
+                                fa = dict(_attrs(ai))
+                                if fa.get(1) and struct.unpack("H", fa[1][:2])[0] == 2 and len(fa.get(2, b"")) >= 4:
+                                    p["ip"] = ".".join(str(b) for b in fa[2][:4])
+                                    break
+                    if p["key"]:
+                        peers.append(p)
+    return port, peers
+
+
+def wg_sample(dt):
+    if tick % 30 == 1 or not WG["ifs"]:
+        if tick % 30 == 1:
+            WG["ifs"] = sorted(n for n in os.listdir("/sys/class/net") if "DEVTYPE=wireguard" in rd(f"/sys/class/net/{n}/uevent"))
+    if not WG["ifs"]:
+        return None
+    out, pv, new, now = {}, prev.get("wg", {}), {}, time.time()
+    for ifc in WG["ifs"][:4]:
+        rx, tx = netdev(iface=ifc)[:2]
+        po = pv.get(ifc)
+        row = {"rx": round(max(0, rx - po["rx"]) / dt) if po else 0, "tx": round(max(0, tx - po["tx"]) / dt) if po else 0}
+        new[ifc] = {"rx": rx, "tx": tx, "p": {}}
+        try:
+            port, peers = _wg_device(ifc)
+        except Exception:      # no root, or no WireGuard module: just the interface totals
+            WG["sock"] = None
+            port, peers = None, None
+        row["port"] = port
+        if peers is not None:
+            act, plist = 0, []
+            for i, p in enumerate(peers):
+                k = p["key"]
+                old = po["p"].get(k) if po else None
+                new[ifc]["p"][k] = (p["rx"], p["tx"])
+                age = round(now - p["hs"]) if p["hs"] else None
+                if age is not None and age < 180:
+                    act += 1
+                r = round(max(0, p["rx"] - old[0]) / dt) if old else 0
+                t = round(max(0, p["tx"] - old[1]) / dt) if old else 0
+                plist.append([p["ip"] or f"peer {i + 1}", r, t, age])
+            # the busiest and most recently seen first; at most 12
+            plist.sort(key=lambda x: (-(x[1] + x[2]), x[3] if x[3] is not None else 1e12))
+            row["n"], row["act"], row["peers"] = len(peers), act, plist[:12]
+        out[ifc] = row
+    prev["wg"] = new
+    return out
 
 
 def sample(dt):
@@ -375,6 +630,8 @@ def sample(dt):
     pp = prev.get("procs", {})
     newp = {}
     cnet_pid = {}
+    cst = {}
+    cfc = {}
     for name in os.listdir("/proc"):
         if not name.isdigit():
             continue
@@ -403,16 +660,26 @@ def sample(dt):
             cg = "k" if ppid == 2 or pid == 2 else classify(pid)
             key = pcache[pid] = (start, cg, cmd, UID.get(uid, str(uid)), True)
         io = rd(f"/proc/{pid}/io")
-        iob = 0
+        rb = wb = 0
         for ln in io.splitlines():
-            if ln.startswith("read_bytes") or ln.startswith("write_bytes"):
-                iob += int(ln.split()[1])
-        cur = (ut + st, iob)
+            if ln.startswith("read_bytes"):
+                rb = int(ln.split()[1])
+            elif ln.startswith("write_bytes"):
+                wb = int(ln.split()[1])
+        cur = (ut + st, rb + wb, rb, wb)
         newp[pid] = cur
         old = pp.get(pid)
         cpu = round(100.0 * (cur[0] - old[0]) / (dt * HZ * NCPU), 2) if old else 0.0
         dio = round((cur[1] - old[1]) / dt) if old else 0
         cg = key[1]
+        if cg.startswith("c:"):
+            # per container: cpu %, memory MB, disk read and write bytes/s (kept in history)
+            a = cst.setdefault(cg, [0.0, 0.0, 0, 0])
+            a[0] += cpu
+            a[1] += rss * PAGE / 1048576
+            if old and len(old) > 3:
+                a[2] += max(0, cur[2] - old[2]) / dt
+                a[3] += max(0, cur[3] - old[3]) / dt
         row = [pid, ppid, comm, key[3], state, cpu, round(rss * PAGE / 1048576, 1), thr, nice, dio,
                int(BTIME + start / HZ), cg]
         if key[4] or tick % 30 == 0:
@@ -421,6 +688,8 @@ def sample(dt):
         procs.append(row)
         if cg.startswith("c:") and cg not in cnet_pid:
             cnet_pid[cg] = pid
+        if comm == "cloudflared" and cg.startswith("c:") and cg not in cfc:
+            cfc[cg] = pid
     for pid in list(pcache):
         if pid not in seen:
             del pcache[pid]
@@ -428,6 +697,41 @@ def sample(dt):
     out["procs"] = procs
     out["nproc"] = len(procs)
     out["nthr"] = nthr
+    # Disk per container: the container's cgroup also counts processes that came and went between
+    # samples; some kernels don't charge writes to it, so the higher of the two figures is used.
+    cio, pci = {}, prev.get("cio", {})
+    for cg, pid in cnet_pid.items():
+        try:
+            path = cgpath.get(cg)
+            if path is None:
+                path = cgpath[cg] = next((ln[3:] for ln in rd(f"/proc/{pid}/cgroup").splitlines() if ln.startswith("0::")), "")
+            r = w = 0
+            for ln in rd(f"/sys/fs/cgroup{path}/io.stat").splitlines():
+                for kv in ln.split()[1:]:
+                    k, _, v = kv.partition("=")
+                    if k == "rbytes":
+                        r += int(v)
+                    elif k == "wbytes":
+                        w += int(v)
+            cio[cg] = (r, w)
+        except Exception:
+            continue
+        if cg in pci and cg in cst:
+            a = cst[cg]
+            a[2] = max(a[2], max(0, r - pci[cg][0]) / dt)
+            a[3] = max(a[3], max(0, w - pci[cg][1]) / dt)
+    prev["cio"] = cio
+    for cg in list(cgpath):
+        if cg not in cnet_pid:
+            del cgpath[cg]
+    # only cloudflared that shares the server's network: in its own network it has its own graph already
+    cfc = {cg: pid for cg, pid in cfc.items() if _ns(pid) == HOSTNS}
+    if cfc or prev.get("cft"):
+        out["cft"] = cf_sample(cfc, dt)
+    w = wg_sample(dt)
+    if w:
+        out["wg"] = w
+    out["cst"] = {cg: [round(v[0], 2), round(v[1], 1), round(v[2]), round(v[3])] for cg, v in cst.items()}
 
     cn = {}
     pcn = prev.get("cnet", {})

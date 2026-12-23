@@ -77,6 +77,81 @@ async def list_containers():
     return ver.strip(), data
 
 
+def _scope(ip):
+    """Who can reach a port bound to this address: everyone, only the server itself, or one of its addresses."""
+    ip = ip.strip("[]").split("%", 1)[0]
+    if ip in ("", "0.0.0.0", "::", "*"):
+        return {"scope": "all", "ip": ""}
+    if ip.startswith("127.") or ip == "::1":
+        return {"scope": "local", "ip": ip}
+    return {"scope": "addr", "ip": ip}
+
+
+# Host-network containers publish nothing: their ports are whatever their processes listen on. `ss` names the
+# process of each listening socket and /proc/<pid>/cgroup names its container. Kept for 15 s per server.
+_LISTEN = {}
+_LISTEN_SH = ('ss -tulnpH 2>/dev/null; echo ===; echo "range $(cat /proc/sys/net/ipv4/ip_local_port_range 2>/dev/null)"; for p in $(ss -tulnpH 2>/dev/null | grep -o "pid=[0-9]*" | cut -d= -f2 | sort -u); do '
+              'echo "$p $(grep -o "[0-9a-f]\\{64\\}" /proc/$p/cgroup 2>/dev/null | head -1)"; done')
+
+
+async def host_listen():
+    key = id(current())
+    t, m = _LISTEN.get(key, (0, None))
+    if m is not None and time.monotonic() - t < 15:
+        return m
+    m = {}
+    try:
+        r = await host.run(_LISTEN_SH, sudo=True, timeout=15)
+        socks, _, pids = r.out.partition("===\n")
+        owner, lo, hi = {}, 32768, 60999
+        for ln in pids.splitlines():
+            f = ln.split()
+            if len(f) == 3 and f[0] == "range" and f[1].isdigit() and f[2].isdigit():
+                lo, hi = int(f[1]), int(f[2])
+            elif len(f) == 2:
+                owner[f[0]] = f[1]
+        for ln in socks.splitlines():
+            f = ln.split()
+            if len(f) < 6 or f[0] not in ("tcp", "udp"):
+                continue
+            addr, _, port = f[4].rpartition(":")
+            if not port.isdigit():
+                continue
+            pids = set(re.findall(r"pid=(\d+)", ln))
+            # UDP has no "listening": an app's socket on a random port, or one tied to a peer, is it talking out.
+            # A kernel socket (no process) on such a port is still a real service, WireGuard's for one.
+            if f[0] == "udp" and (not f[5].endswith(":*") or (pids and lo <= int(port) <= hi)):
+                continue
+            if not pids:   # a kernel socket (WireGuard, for one): no process owns it
+                m.setdefault("", []).append({"host": int(port), "container": f"{port}/{f[0]}", **_scope(addr)})
+            for pid in pids:
+                cid = owner.get(pid)
+                if cid:
+                    m.setdefault(cid, []).append({"host": int(port), "container": f"{port}/{f[0]}", **_scope(addr)})
+        free = m.pop("", [])
+        if free:
+            # Kernel sockets nobody owns (WireGuard's): credit a host-network container that names the port, in
+            # its image's exposed ports or in a setting named for a port (WG_PORT, PORT, LISTEN_PORT=51820). Any other setting
+            # that happens to hold the number (PUID=1000) never counts. Matched on the server, so only the
+            # container id, the setting's name and the port come back, never other settings.
+            nums = "|".join(sorted({str(p["host"]) for p in free}))
+            r2 = await host.run(
+                f"for i in $(docker ps -q --no-trunc --filter network=host); do docker inspect -f "
+                f"'{{{{json .Config.ExposedPorts}}}}{{{{range .Config.Env}}}}{{{{println}}}}{{{{.}}}}{{{{end}}}}' $i | "
+                f"grep -oE '\"({nums})/(tcp|udp)\"|^([A-Za-z0-9]+_)*[Pp][Oo][Rr][Tt][Ss]?(_[A-Za-z0-9_]*)?=({nums})$' | sed \"s/^/$i /\"; done", timeout=15)
+            for ln in r2.out.splitlines():
+                cid, _, hit = ln.partition(" ")
+                num = hit.rpartition("=")[2] if "=" in hit else hit.strip('"').split("/")[0]
+                proto = "tcp" if "/tcp" in hit else "udp" if "/udp" in hit else ""
+                for p in free:
+                    if str(p["host"]) == num and (not proto or p["container"].endswith(proto)):
+                        m.setdefault(cid, []).append(p)
+    except Exception:   # no sudo, or ss missing: the ports just stay unknown
+        m = {}
+    _LISTEN[key] = (time.monotonic(), m)
+    return m
+
+
 def summarize(c):
     st = c.get("State", {})
     cfg = c.get("Config", {})
@@ -85,12 +160,14 @@ def summarize(c):
     ports = []
     for cport, binds in (c.get("NetworkSettings", {}).get("Ports") or {}).items():
         for bnd in binds or []:
-            if bnd.get("HostIp") in ("", "0.0.0.0"):
-                ports.append({"host": int(bnd["HostPort"]), "container": cport})
+            if str(bnd.get("HostPort") or "").isdigit():
+                ip = bnd.get("HostIp") or ""
+                ports.append({"host": int(bnd["HostPort"]), "container": cport, **_scope(ip)})
     seen, uniq = set(), []
-    for p in ports:
-        if p["host"] not in seen:
-            seen.add(p["host"]); uniq.append(p)
+    for p in ports:   # one per port, protocol and address: 53/tcp and 53/udp are both kept, 0.0.0.0 and :: are one
+        k = (p["host"], p["container"].rsplit("/", 1)[-1] if "/" in p["container"] else "tcp", p["scope"], p["ip"])
+        if k not in seen:
+            seen.add(k); uniq.append(p)
     health = (st.get("Health") or {}).get("Status")
     rp = hc.get("RestartPolicy", {}) or {}
     labels = cfg.get("Labels") or {}
@@ -422,7 +499,23 @@ def register(app):
         # One command: the Docker version and every container. `docker system df` used to run here too; it adds
         # seconds on a slow disk or link and nothing showed it.
         ver, data = await list_containers()
-        return json_response({"version": ver, "containers": [summarize(c) for c in data]})
+        out = [summarize(c) for c in data]
+        if any(c["netmode"] == "host" and c["state"] == "running" for c in out):
+            lp = await host_listen()
+            for c in out:
+                if c["netmode"] == "host":
+                    seen, ports = set(), []
+                    for p in lp.get(c["id"], []):
+                        k = (p["host"], p["container"], p["scope"], p["ip"])
+                        if k not in seen:
+                            seen.add(k); ports.append(p)
+                    c["ports"], c["ports_live"] = sorted(ports, key=lambda p: (p["host"], p["container"])), True
+        if req.role != "admin":   # Read Only users don't see the server's own addresses
+            for c in out:
+                for p in c["ports"]:
+                    if p["scope"] == "addr":
+                        p["ip"] = ""
+        return json_response({"version": ver, "containers": out})
 
     @app.route("GET", "/api/containers/{name}/inspect")
     async def inspect(req):
