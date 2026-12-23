@@ -85,7 +85,7 @@ function auMiniRow(x) {
 
 // ---------- the popup ----------
 function auOpen(sel = "*", tab = "settings") {
-  AU.sel = sel; AU.tab = tab; AU.open = null;
+  AU.sel = sel; AU.tab = tab; AU.open = null; AU.scrollTo = sel !== "*";
   $("#auScrim").classList.add("on");
   auRender();
 }
@@ -152,7 +152,17 @@ function auRender() {
     : `${ico("clock")}<span>${AU.last ? `Last check ${fmt.when(AU.last)}` : "Not checked yet"}${waiting ? ` · <b>${waiting} update${waiting > 1 ? "s" : ""} waiting</b>` : AU.last ? " · all current" : ""}${auRetries()}</span>`;
   $("#auCheck").disabled = !!AU.running;
   if (AU.tab === "settings") { auList(); auDetail(); } else auHistory();
-  if (AU.shownSel !== AU.sel + AU.tab) { AU.shownSel = AU.sel + AU.tab; $(".au-detail").scrollTop = 0; $("#auHist").scrollTop = 0; }
+  if (AU.shownSel !== AU.sel + AU.tab) {
+    AU.shownSel = AU.sel + AU.tab; $(".au-detail").scrollTop = 0; $("#auHist").scrollTop = 0;
+  }
+  // once per opening: bring the chosen container into view in the list (it may be far down when opened from its
+  // Change button); waits until the list has its rows
+  const L = $("#auList"), r = AU.scrollTo && L?.querySelector(".au-row.on");
+  if (r && L.clientHeight) {
+    AU.scrollTo = false;
+    const lr = L.getBoundingClientRect(), rr = r.getBoundingClientRect();
+    if (rr.top < lr.top || rr.bottom > lr.bottom) L.scrollTop += rr.top - lr.top - (lr.height - rr.height) / 2;
+  }
 }
 function auList() {
   const cts = CT.list || [];

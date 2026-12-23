@@ -862,19 +862,19 @@ function ctFull(on) {
 function ctpHead(c) {
   const h = $("#ctpHead"); if (!h) return;
   const run = c.state === "running", t0 = Date.parse(c.started) / 1000, lv = run ? ctLive(c) : null;
-  const tile = (ico, tone, k, v, sub, cls = "", tip = "") =>
-    `<div class="cph ${cls}"${(tip = tip || String(sub).replace(/<[^>]*>/g, "")) ? ` data-tip="${esc(tip)}"` : ""}><span class="cph-i" style="--t:${css(tone)}"><svg class="ico"><use href="#i-${ico}"/></svg></span><div class="cph-b"><span class="cph-k">${k}</span><span class="cph-v">${v}</span><span class="cph-s">${sub}</span></div></div>`;
+  const tile = (ico, tone, k, v, sub, cls = "") =>
+    `<div class="cph ${cls}"><span class="cph-i" style="--t:${css(tone)}"><svg class="ico"><use href="#i-${ico}"/></svg></span><div class="cph-b"><span class="cph-k">${k}</span><span class="cph-v">${v}</span><span class="cph-s">${sub}</span></div></div>`;
   const health = !run ? (c.exit != null ? `Exit code ${c.exit}` : "Not running") : !c.health ? "No health check" : c.health === "healthy" ? `<span class="ok">Healthy</span>` : `<span class="warn">${esc(fmt.title(c.health))}</span>`;
   const memLim = c.mem_limit ? c.mem_limit / 1048576 : 0, memPct = lv && memLim ? Math.round(lv.mem / memLim * 100) : null;
-  const stackV = c.compose ? esc(c.compose) : "None", stackS = c.compose ? (c.service ? `Service ${esc(c.service)}` : "Compose") : "Started on its own";
+  const stackV = c.compose ? esc(c.compose) : "None", stackS = c.compose ? (c.service && c.service !== c.compose ? `Service ${esc(c.service)}` : "Compose") : "Started on its own";
   h.innerHTML = `<div class="ctph">${[
     tile("power", run ? "--ok" : "--bad", "Status", run ? stOk("Running") : stOff(fmt.title(c.state)), health),
-    tile("clock", "--info", "Uptime", run ? fmt.dur(Date.now() / 1000 - t0) : "–", run && t0 ? `Since ${new Date(t0 * 1000).toDateString() === new Date().toDateString() ? fmt.clock(t0) : new Date(t0 * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : "", "", run && t0 ? new Date(t0 * 1000).toLocaleString() : ""),
+    tile("clock", "--info", "Uptime", run ? fmt.dur(Date.now() / 1000 - t0) : "–", run && t0 ? `Since ${new Date(t0 * 1000).toDateString() === new Date().toDateString() ? fmt.clock(t0) : new Date(t0 * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""),
     tile("chip", "--c-cpu", "CPU", lv ? lv.cpu.toFixed(1) + " %" : "–", c.cpus ? `Limit ${c.cpus} CPUs` : "No limit"),
     tile("gauge", "--c-mem", "Memory", lv ? fmtMem(lv.mem) : "–", memLim ? `${memPct ?? "–"} % of ${fmtMem(memLim)}` : "No limit"),
     tile("restart", c.restarts ? "--warn" : "--muted", "Restarts", c.restarts ? `<span class="warn">${c.restarts}</span>` : "0", `Policy ${esc(POLICY[c.policy] || c.policy || "–")}`),
     tile("archive", "--accent", "Stack", stackV, stackS),
-    tile("drive", "--c-disk", "Storage", `${c.mounts} mount${c.mounts === 1 ? "" : "s"}`, `${c.env} setting${c.env === 1 ? "" : "s"}`),
+    tile("drive", "--c-disk", "Storage", `${c.mounts} Mount${c.mounts === 1 ? "" : "s"}`, `${c.env} Environment Variable${c.env === 1 ? "" : "s"}`, "store"),
     tile("route", "--c-net", "Network And Ports", `<span class="ctnet">${ctNet(c, Object.entries(c.networks || {}))}</span>`, "", "wide"),
   ].join("")}</div>`;
 }

@@ -1894,7 +1894,7 @@ body.ctp-full svg.g.ctp-g { height: 150px; }
 .ctph { display: flex; flex-wrap: wrap; gap: 8px; }
 .cph { flex: 1 1 150px; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
 .cph.wide { flex: 2 1 230px; }
-.cph[data-tip] { text-decoration: none; cursor: default; }
+.cph.store { flex-basis: 190px; }
 .cph-i { flex: none; width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; color: var(--t); background: color-mix(in srgb, var(--t) 13%, transparent); }
 .cph-i .ico { width: 16px; height: 16px; }
 .cph-b { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
