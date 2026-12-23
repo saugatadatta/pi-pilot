@@ -243,7 +243,7 @@ function toast(t, kind) { const n = $("#toast"); n.textContent = t; n.dataset.ki
 const menu = $("#menu");
 let menuPick = null;
 function openMenu(html, x, y, onPick) {
-  menu.innerHTML = html; menuPick = onPick || null; menu.classList.add("on");
+  menu.innerHTML = html; menuPick = onPick || null; menu.style.bottom = "auto"; menu.classList.add("on");
   menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + "px";
   menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + "px";
   tip.classList.remove("on");
@@ -279,6 +279,14 @@ document.addEventListener("contextmenu", e => {
     copyText(text).then(ok => toast(ok ? "Copied" : "Couldn't copy: select the text and press Ctrl+C", ok ? "" : "bad"));
   });
 });
+// Search boxes wrapped in .sclr get a clear button that shows while there's text; clearing runs the search again.
+document.addEventListener("input", e => { const x = e.target.closest?.(".sclr")?.querySelector(".sclr-x"); if (x) x.hidden = !e.target.value; }, true);
+document.addEventListener("click", e => {
+  const x = e.target.closest?.(".sclr-x"); if (!x) return;
+  e.stopPropagation(); e.preventDefault();
+  const inp = x.parentElement.querySelector("input"); inp.value = ""; x.hidden = true;
+  inp.dispatchEvent(new Event("input", { bubbles: true })); inp.focus();
+}, true);
 // A custom drop-down: a button that opens a list in the app's own menu.
 function pick(btn, items, value, onChange, opts = {}) {
   const lab = v => (items.find(i => i.v === v) || {}).label ?? v ?? "Choose…";
@@ -288,10 +296,17 @@ function pick(btn, items, value, onChange, opts = {}) {
     e.stopPropagation();
     if (menuFrom === btn && menu.classList.contains("on")) { closeMenu(); return; }
     const r = btn.getBoundingClientRect();
-    const list = q => items.filter(i => !q || i.label.toLowerCase().includes(q)).slice(0, 400)
+    const list = q => items.filter(i => !q || i.label.toLowerCase().includes(q) || (i.sub || "").toLowerCase().includes(q)).slice(0, opts.max || 400)
       .map(i => `<button data-v="${esc(i.v)}" class="${i.v === value ? "chosen" : ""}">${esc(i.label)}${i.sub ? `<kbd>${esc(i.sub)}</kbd>` : ""}</button>`).join("");
-    openMenu(`${opts.search ? `<input class="search menusearch" placeholder="Search">` : ""}<div class="mlist">${list("")}</div>`, r.left, r.bottom + 4, v => { value = v; btn.querySelector("span").textContent = lab(v); onChange(v); });
+    openMenu(`${opts.search ? `<span class="sclr"><input class="search menusearch" placeholder="Search"><button class="sclr-x" type="button" aria-label="Clear Search" hidden><svg class="ico"><use href="#i-x"/></svg></button></span>` : ""}<div class="mlist">${list("")}</div>`, r.left, r.bottom + 4, v => { value = v; btn.querySelector("span").textContent = lab(v); onChange(v); });
     menu.style.minWidth = r.width + "px";
+    // Stay attached to the button: below it when the list fits there, otherwise above it, held by its bottom
+    // edge so the list shrinking while you search doesn't leave it floating away from the button.
+    const ml0 = $(".mlist", menu), extra = menu.offsetHeight - ml0.offsetHeight;
+    const below = innerHeight - r.bottom - 12, above = r.top - 12, up = menu.offsetHeight > below && above > below;
+    ml0.style.maxHeight = Math.max(120, Math.min(360, (up ? above : below) - extra)) + "px";
+    if (up) { menu.style.top = "auto"; menu.style.bottom = (innerHeight - r.top + 4) + "px"; }
+    else menu.style.top = (r.bottom + 4) + "px";
     if (menuFrom) menuFrom.classList.remove("open");
     menuFrom = btn; btn.classList.add("open");
     const s = $(".menusearch", menu);

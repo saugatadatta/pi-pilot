@@ -50,8 +50,8 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   LinuxServer.io on both. While any server has Docker, Pi Pilot keeps those lists and all their icons on disk in the
   background (checked every 6 hours, downloaded again only when a list changed), so the gallery opens at once; it shows
   when each list last changed. Pick an app, fill in its settings, and it opens as an ordinary compose file in the Compose window
-  to check and deploy. Data goes in `/data/<name>/`: when a template points at Portainer's own folder, Pi Pilot says it
-  changed the location, and every path can still be edited before deploying. Add lists or paste your own templates in
+  to check and deploy. Data goes in `/data/<name>/`: folders a template keeps elsewhere (Portainer's, `/srv/lsio`, `/mnt/…`) move
+  there, the server's own files (the Docker socket, `/etc/localtime`) stay, and Pi Pilot says what it changed, and every path can still be edited before deploying. Add lists or paste your own templates in
   App Settings → Containers.
 - **Automatic container updates.** Per container, or one setting for all: check the registry hourly, every 6 hours,
   daily or weekly, then either **download only** (only the newest image is kept, earlier downloads nothing uses are

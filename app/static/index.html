@@ -320,7 +320,7 @@
     </div>
     <div class="tpl-list" id="tplList">
       <div class="tpl-bar">
-        <input class="search" id="tplQ" placeholder="Search apps" autocomplete="off" spellcheck="false">
+        <span class="sclr" id="tplQBox"><input class="search" id="tplQ" placeholder="Search apps" autocomplete="off" spellcheck="false"><button class="sclr-x" type="button" aria-label="Clear Search" hidden><svg class="ico"><use href="#i-x"/></svg></button></span>
         <button class="btn" id="tplCat"></button>
         <div class="tabs" id="tplType"><button class="on" data-t="">All</button><button data-t="container">Containers</button><button data-t="stack">Stacks</button></div>
         <button class="btn icon" id="tplRefresh" data-tip="Download The Lists Again" aria-label="Download the lists again"><svg class="ico"><use href="#i-refresh"/></svg></button>
@@ -354,7 +354,8 @@
           <div class="field"><span>Compose File</span><div class="tabs" id="cpSrc"><button class="on" data-src="write">Write Or Paste</button><button data-src="upload">Upload File</button></div></div>
         </div>
         <p class="cp-hint" id="cpHint">Every container, network and volume this file creates is tagged with this name.</p>
-        <div class="tabs cp-tabs" id="cpTabs"><button class="on" data-t="file">Compose File</button><button data-t="env">Environment <span class="c" id="cpEnvN">1</span></button><button data-t="opts">Options</button></div>
+        <div class="cp-tabrow"><div class="tabs cp-tabs" id="cpTabs"><button class="on" data-t="file">Compose File</button><button data-t="env">Environment <span class="c" id="cpEnvN">1</span></button><button data-t="opts">Options</button></div>
+        <div class="cp-notice" id="cpNotice" hidden><svg class="ico"><use href="#i-alert"/></svg><span>Template Notice</span><button class="btn sm" type="button" id="cpNoticeBtn">View</button></div></div>
 
         <div class="cp-pane" id="cpPaneFile">
           <div class="cp-note" id="cpNote" hidden></div><div class="cp-note warn" id="cpRename" hidden></div>

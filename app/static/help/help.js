@@ -304,7 +304,7 @@ window.PP_HELP = [
       { img: "tpl-compose.webp", cap: "The Compose window, filled in from the template. The amber note says which Portainer folders moved where." },
       { p: "Read the file, change anything you like, then **Check** and **Deploy** as in [[compose|Deploying With Compose]]. A stack's settings are in the **Environment** tab." },
       { h: "When The Location Changes" },
-      { p: "Many templates were written for Portainer and keep their data in Portainer's own folder, `/portainer/Files/AppData/…`. Pi Pilot doesn't use that folder, so it changes those paths to this server's data folder, such as `/data/adguard/conf`, and says so twice: on the app's page in the gallery, and in an amber note at the top of the Compose window listing the original paths." },
+      { p: "Every app's data goes in its own folder, named after the deployment (its container name), such as `/data/adguard/conf` or `/data/daapd/music`. Many templates were written for Portainer and keep data in Portainer's folders (`/portainer/Files/AppData/…`, `/portainer/Music`), and others use `/srv/lsio` or `/mnt/…`: Pi Pilot moves all of those into the app's folder. The server's own files a template needs, like `/etc/localtime` or the Docker socket, stay where they are. It says so twice: on the app's page in the gallery, and in an amber note at the top of the Compose window listing the original paths." },
       { tip: "You can always change a folder yourself: edit the volume lines in the Compose window before you click Check. Shared system paths a template asks for, such as `/etc/localtime` or the Docker socket, are left as they are." },
       { h: "Good To Know" },
       { list: [

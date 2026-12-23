@@ -269,7 +269,7 @@ def _norm(src_id, i, t):
             "repo": f'{repo.get("url", "")} · {repo.get("stackfile", "")}' if typ == "stack" else "",
             "ports": [p for p in t["ports"] if isinstance(p, str)][:20] if isinstance(t.get("ports"), list) else [],
             "env": _env(t.get("env")), "name": t["name"] if isinstance(t.get("name"), str) else "",
-            "portainer_dirs": typ == "container" and any(isinstance(v, dict) and isinstance(v.get("bind"), str) and _portainer(v["bind"])
+            "moves_dirs": typ == "container" and any(isinstance(v, dict) and isinstance(v.get("bind"), str) and _moves(v["bind"])
                                                          for v in (t.get("volumes") if isinstance(t.get("volumes"), list) else []))}
 
 
@@ -583,32 +583,47 @@ APPDATA = re.compile(r"^/(portainer/Files/AppData|portainer/Files|srv/lsio)(/|$)
 # the same folders inside a stack's compose file: only where a path starts (after a space, quote, "-" or "=")
 APPDATA_IN_YAML = re.compile(r"(?<=[\s'\"=-])/(?:portainer/Files/AppData(?:/Config)?|portainer/Files|srv/lsio)(?=/|[\s'\":])")
 
-# Portainer's shared media folders (/portainer/Books, /portainer/Downloads…), used by several apps at once:
-# they become <data folder>/Books, <data folder>/Downloads…, so apps that share them still share them
+# Portainer's media folders (/portainer/Books, /portainer/Music…): like app data, they move into the
+# app's own folder, <data folder>/<app>/books, <data folder>/<app>/music…, so each app keeps its files together
 SHARED = re.compile(r"^/portainer/(?!Files(?:/|$))([A-Za-z0-9._-]+)(/.*)?$")
 SHARED_IN_YAML = re.compile(r"(?<=[\s'\"=-])/portainer/(?!Files(?:/|[\s'\":]))([A-Za-z0-9._-]+)(?=/|[\s'\":])")
 
 
-def _portainer(b):
-    return bool(b) and bool(APPDATA.match(b) or SHARED.match(b))
+# a stack's short-form volume line: "- /host/folder:/in/container[:ro]", quoted or not
+VOL_LINE = re.compile(r"""^(\s*-\s*["']?)(/[^:"'\s]*):(/[^:"'\s]*)((?::[a-z,]+)?["']?\s*(?:#.*)?)$""")
+
+# The server's own files a template may need (the clock, the Docker socket, devices, logs, the whole disk
+# read-only for monitors…) stay where they are; every other folder is the app's data and goes in its own folder.
+SYSTEM = re.compile(r"^/(?:$|(?:etc|dev|sys|proc|run|var/run|var/log|var/lib/docker|lib|lib64|usr|boot|bin|sbin|root|home|tmp|snap|opt/vc)(?:/|$))")
+
+
+def _moves(b, base=""):
+    """True when a template's host folder will be put in the app's own folder."""
+    return bool(b) and not SYSTEM.match(b) and not (base and (b == base or b.startswith(base + "/")))
+
+
+def _tail(container, used, owner=""):
+    """A folder name from where the folder shows up inside the container (/config -> config); when that name is
+    taken, the whole path, then the service's name in front (db-config), then a number."""
+    clean = lambda x: re.sub(r"[^A-Za-z0-9._-]+", "-", x).strip("-.")
+    first = clean(container.rstrip("/").rsplit("/", 1)[-1]) or "data"
+    for tail in (first, clean(container.strip("/")), clean(f"{owner}-{first}") if owner else ""):
+        if tail and tail not in used:
+            break
+    else:
+        tail = next(f"{first}{i}" for i in range(2, 999) if f"{first}{i}" not in used)
+    used.add(tail)
+    return tail
 
 
 def _bind(b, name, container, root, used, moved=None):
-    """App data goes to <root>/<name>/<folder>; shared host paths (/etc/localtime, the Docker socket…) stay.
-    A Portainer folder that's replaced is noted in moved, so the user is told."""
-    sh = SHARED.match(b) if b else None
-    if sh:
-        to = posixpath.join(root.rstrip("/") or "/data", sh.group(1)) + (sh.group(2) or "")
-        if moved is not None:
-            moved.append([b, to])
-        return to
-    if b and not APPDATA.match(b):
+    """Every folder the app keeps goes to <root>/<name>/<folder>, named after where it shows up inside the
+    container, whatever the template had (Portainer's folders, /srv/lsio, /mnt/…, /data/Music). The server's own
+    files (/etc/localtime, the Docker socket…) stay. A folder that's replaced is noted in moved, so the user is told."""
+    base = posixpath.join(root.rstrip("/") or "/data", name)
+    if b and not _moves(b, base):
         return b
-    tail = re.sub(r"[^A-Za-z0-9._-]+", "-", container.rstrip("/").rsplit("/", 1)[-1]).strip("-.") or "data"
-    if tail in used:
-        tail = re.sub(r"[^A-Za-z0-9._-]+", "-", container.strip("/")).strip("-.") or f"data{len(used)}"
-    used.add(tail)
-    to = posixpath.join(root.rstrip("/") or "/data", name, tail)
+    to = posixpath.join(base, _tail(container, used))
     if b and moved is not None:
         moved.append([b, to])
     return to
@@ -661,7 +676,7 @@ async def build(tid, name, vals):
     if t.get("type") == 1:
         moved = []
         y = compose_for(t, name, vals, root, moved)
-        return {"yaml": y, "env": [], "moved": len(moved), "moves": moved[:6], "base": base}
+        return {"yaml": y, "env": [], "moved": len(moved), "moves": moved[:60], "base": base}
     repo = t.get("repository") if isinstance(t.get("repository"), dict) else {}
     m = re.match(r"https://github\.com/([^/]+)/([^/#?]+?)(?:\.git)?/?$", str(repo.get("url", "")))
     path = str(repo.get("stackfile", "")).lstrip("/")
@@ -675,12 +690,23 @@ async def build(tid, name, vals):
     env = [[e["name"], vals.get(e["name"], e["default"])] for e in _env(t.get("env"))]
     # the lists keep app data in Portainer's own folder; use this server's data folder instead, like container templates
     text = raw.decode("utf-8", "replace").replace("\r\n", "\n")
-    rootp = root.rstrip("/") or "/data"
-    moves = {m.group(0): base for m in APPDATA_IN_YAML.finditer(text)}
-    moves.update({m.group(0): posixpath.join(rootp, m.group(1)) for m in SHARED_IN_YAML.finditer(text)})
+    yaml, moves, used, svc = [], {}, set(), ""
+    for line in text.split("\n"):
+        s_m = re.match(r"^  ([A-Za-z0-9._-]+):\s*(?:#.*)?$", line)
+        if s_m:
+            svc = s_m.group(1)
+        m = VOL_LINE.match(line)
+        if m and _moves(m.group(2), base):
+            to = moves.get(m.group(2)) or posixpath.join(base, _tail(m.group(3), used, svc))
+            moves[m.group(2)] = to
+            line = m.group(1) + to + ":" + m.group(3) + m.group(4)
+        yaml.append(line)
+    text, n0 = "\n".join(yaml), len(moves)
+    moves.update({m.group(0): base for m in APPDATA_IN_YAML.finditer(text)})
+    moves.update({m.group(0): posixpath.join(base, m.group(1).lower()) for m in SHARED_IN_YAML.finditer(text)})
     yaml, n1 = APPDATA_IN_YAML.subn(base, text)
-    yaml, n2 = SHARED_IN_YAML.subn(lambda m: posixpath.join(rootp, m.group(1)), yaml)
-    return {"yaml": yaml, "env": env, "source": url, "moved": n1 + n2, "moves": sorted(map(list, moves.items()))[:6], "base": base}
+    yaml, n2 = SHARED_IN_YAML.subn(lambda m: posixpath.join(base, m.group(1).lower()), yaml)
+    return {"yaml": yaml, "env": env, "source": url, "moved": n0 + n1 + n2, "moves": sorted(map(list, moves.items()))[:60], "base": base}
 
 
 # ---------------- routes ----------------

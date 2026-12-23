@@ -202,6 +202,7 @@ function cpReset(title, sub) {
 }
 function openComposeWin() { $("#cpScrim").classList.add("on"); }
 async function openCompose(name) {
+  $("#cpNotice").hidden = true;
   if (document.body.classList.contains("ro")) return;
   CP.mode = name ? "edit" : "new"; CP.name = name; CP.ro = false; CP.dir = ""; $("#cpRename").hidden = true;
   const c = name && CT.list.find(x => x.compose === name);

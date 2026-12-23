@@ -6,6 +6,18 @@ const TPL_PER = 300;
 const TPL_TYPE = { container: "Container", stack: "Stack" };
 
 function tplSlug(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[-_]+|-+$/g, "").slice(0, 63) || "app"; }
+// A short default deployment name (it becomes the tag, the container name and the data folder): filler words
+// and version marks go, then whole words are kept up to about 20 characters ("nginx-proxy-manager-sqllite-goaccess"
+// becomes "nginx-proxy-manager"). It can still be changed before deploying.
+const TPL_FILLER = new Set(["with", "and", "the", "for", "of", "a", "an", "by", "on", "in", "server", "docker", "container", "official", "latest", "deprecated"]);
+function tplShortName(s) {
+  const all = tplSlug(s).split(/[-_]+/).filter(Boolean);
+  const words = all.filter(w => !TPL_FILLER.has(w) && !/^v?\d+(\.\d+)*$/.test(w));
+  const use = words.length ? words : all;
+  let out = use[0] || "app";
+  for (const w of use.slice(1)) { if ((out + "-" + w).length > 20) break; out += "-" + w; }
+  return out.slice(0, 32).replace(/-+$/, "") || "app";
+}
 const tplLogo = t => t.logo ? `<img src="/api/app/templates/icon/${esc(t.logo)}" alt="" loading="lazy" decoding="async">`
   : `<b>${esc((t.title.match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase())}</b>`;
 // a logo that doesn't load becomes the app's first letter
@@ -122,9 +134,30 @@ function tplShowList() {
   $("#tplList").hidden = false; $("#tplDetail").hidden = true;
   $("#tplBack").hidden = $("#tplUse").hidden = true; $("#tplCount").hidden = false; $("#tplCancel").textContent = "Cancel";
 }
+// Time zone settings get a searchable list of zones, each with its offset from UTC right now.
+// The names come from the server's own zone list (current names such as Asia/Kolkata);
+// the browser's list, which keeps some old names, is only a stand-in until that arrives.
+const TZ_ENV = /^(TZ|TIMEZONE|TIME_ZONE|GENERIC_TIMEZONE)$/i;
+const tzZones = [];
+let tzFrom = "";
+function tzFill(names, from) {
+  const now = new Date(), off = v => { try { const o = new Intl.DateTimeFormat("en-GB", { timeZone: v, timeZoneName: "shortOffset" }).formatToParts(now).find(p => p.type === "timeZoneName").value.replace("GMT", "UTC"); return o === "UTC" ? "UTC+0" : o; } catch { return ""; } };
+  tzZones.splice(0, tzZones.length, ...["UTC", ...names.filter(v => v !== "UTC" && v !== "Etc/UTC")].map(v => ({ v, label: v, sub: off(v) })));
+  tzFrom = from;
+}
+function tzItems(cur) {
+  if (!tzFrom) {
+    let z = []; try { z = Intl.supportedValuesOf("timeZone"); } catch { /* old browser */ }
+    tzFill(z, "browser");
+    api("/api/system/timezones").then(d => { if (d.zones?.length) tzFill(d.zones, "server"); }).catch(() => {});
+  }
+  if (cur && !tzZones.some(i => i.v === cur)) tzZones.unshift({ v: cur, label: cur });
+  return tzZones;
+}
+const tzField = e => TZ_ENV.test(e.name) && !e.preset && !e.select.length;
 function tplEnvField(e, i) {
   const id = `tplE${i}`, hint = e.desc ? `<small>${esc(e.desc)}</small>` : "";
-  if (e.select.length) return `<label class="field tpl-f"><span>${esc(e.label)}</span><button class="btn" type="button" id="${id}" data-env="${esc(e.name)}"></button>${hint}</label>`;
+  if (e.select.length || tzField(e)) return `<label class="field tpl-f"><span>${esc(e.label)}</span><button class="btn" type="button" id="${id}" data-env="${esc(e.name)}"></button>${hint}</label>`;
   const secret = /PASS|TOKEN|SECRET|KEY|PWD/i.test(e.name);
   return `<label class="field tpl-f"><span>${esc(e.label)}${e.preset ? ` <em class="muted">Set by the template</em>` : ""}</span>
     <input class="search plainin" id="${id}" data-env="${esc(e.name)}" value="${esc(e.default)}" ${e.preset ? "readonly" : ""} ${secret ? 'type="password"' : ""} spellcheck="false" autocomplete="off" placeholder="${esc(e.name)}">${hint}</label>`;
@@ -139,16 +172,17 @@ function tplOpen(id) {
     ${t.desc ? `<p class="tpl-dtext">${esc(t.desc)}</p>` : ""}
     <dl class="tpl-facts">${t.image ? `<div><dt>Image</dt><dd class="mono">${esc(t.image)}</dd></div>` : ""}${t.repo ? `<div><dt>Compose File</dt><dd class="mono">${esc(t.repo)}</dd></div>` : ""}${t.ports.length ? `<div><dt>Ports</dt><dd class="mono">${esc(t.ports.join(", "))}</dd></div>` : ""}</dl>
     ${t.note ? `<div class="cp-note">${ico("file")}<span>${esc(t.note)}</span></div>` : ""}
-    <label class="field tpl-f"><span>Deployment Name <em>Required</em></span><input class="search plainin" id="tplName" value="${esc(tplSlug(t.name || t.title))}" spellcheck="false" autocomplete="off"><small id="tplNameHint"></small></label>
+    <label class="field tpl-f"><span>Deployment Name <em>Required</em></span><input class="search plainin" id="tplName" value="${esc(tplShortName(t.name || t.title))}" spellcheck="false" autocomplete="off"><small id="tplNameHint"></small></label>
     ${t.env.length ? `<h5 class="tpl-h">Settings <span>${t.env.length}</span></h5><div class="tpl-env">${t.env.map(tplEnvField).join("")}</div>` : ""}
     <div class="cp-note">${ico(t.type === "stack" ? "upload" : "drive")}<span>${t.type === "stack"
       ? "Pi Pilot fetches this stack's compose file from GitHub; its settings go in the Environment tab. Read it in the Compose window before deploying."
-      : `App data goes in <b class="mono" id="tplRoot">${esc(root)}/…</b>, one folder per path the app keeps. Shared system paths the template asks for, like the Docker socket, stay as they are.`}</span></div>
-    ${t.portainer_dirs || t.type === "stack" ? `<div class="cp-note warn">${ico("alert")}<span>${t.type === "stack"
-      ? "If the stack keeps data in Portainer's own folders (/portainer/…), Pi Pilot changes them to this server's data folder and tells you. "
-      : "This template uses Portainer's own folders (/portainer/…), which aren't used here, so Pi Pilot changes the location. "}You can change any folder yourself in the Compose window before deploying.</span></div>` : ""}`;
+      : `App data goes in <b class="mono" id="tplRoot">${esc(root)}/…</b>, one folder per path the app keeps. The server's own files the template asks for, like the Docker socket, stay as they are.`}</span></div>
+    ${t.moves_dirs || t.portainer_dirs || t.type === "stack" ? `<div class="cp-note warn">${ico("alert")}<span>${t.type === "stack"
+      ? "If the stack keeps data in other folders, Pi Pilot moves them into the app's own folder and tells you. "
+      : "This template keeps data in other folders (such as Portainer's /portainer/…), so Pi Pilot moves them into the app's own folder. "}You can change any folder yourself in the Compose window before deploying.</span></div>` : ""}`;
   TPL.picks = {};
-  t.env.forEach((e, i) => { if (e.select.length) TPL.picks[e.name] = pick($(`#tplE${i}`), e.select.map(o => ({ v: o.value, label: o.text })), (e.select.find(o => o.default) || e.select[0]).value, () => {}); });
+  t.env.forEach((e, i) => { if (e.select.length) TPL.picks[e.name] = pick($(`#tplE${i}`), e.select.map(o => ({ v: o.value, label: o.text })), (e.select.find(o => o.default) || e.select[0]).value, () => {});
+    else if (tzField(e)) TPL.picks[e.name] = pick($(`#tplE${i}`), tzItems(e.default), e.default || "UTC", () => {}, { search: true, max: 1000 }); });
   const nameChk = () => {
     const n = $("#tplName").value.trim().toLowerCase(), ok = NAME_RX.test(n);
     $("#tplName").classList.toggle("bad", !!n && !ok);
@@ -170,14 +204,32 @@ async function tplUse() {
   try {
     const r = await api("/api/templates/build", { id: t.id, name, env });
     $("#tplScrim").classList.remove("on");
-    const src = TPL.data.sources.find(s => s.id === t.src);
+    const src = TPL.data.sources.find(s => s.id === t.src), mv = r.moves || [];
     openComposeWith({ name, yaml: r.yaml, env: r.env || [],
-      note: `Made from the <b>${esc(t.title)}</b> template (${esc(src ? src.name : t.src)}).`
-        + (r.moved ? ` <b>Location changed:</b> it used Portainer's folders, which aren't used here, so ${r.moved === 1 ? "that folder moves" : "they move"}: ${(r.moves || []).map(([a, b]) => `<span class="mono">${esc(a)}</span> → <b class="mono">${esc(b)}</b>`).join(", ")}${r.moved > (r.moves || []).length ? ", …" : ""}. Shared folders like Books or Downloads go straight under the data folder so apps can still share them. Change the volumes in the file if you want them elsewhere.` : "")
-        + ((r.env || []).length ? ` Fill in its settings in the <b>Environment</b> tab.` : "")
-        + ` Look it over, then <b>Check</b> and <b>Deploy</b>.`, warn: !!r.moved });
+    });
+    $("#cpNotice").hidden = false; $("#cpNoticeBtn").onclick = () => tplMovesShow(t, src, r);
   } catch (e) { toast(e.message, "bad"); }
   finally { TPL.busy = false; b.textContent = "Use Template"; b.disabled = false; }
+}
+// The template's notice, in a popup so the Compose window keeps its room for the file: where it came from,
+// what to do next, and every folder Pi Pilot moved into the app's own folder.
+function tplMovesShow(t, src, r) {
+  const mv = r.moves || [], nEnv = (r.env || []).length, more = r.moved - mv.length;
+  const fact = (k, v) => v ? `<div><dt>${k}</dt><dd>${v}</dd></div>` : "";
+  const step = (n, html) => `<li><span class="tn-n">${n}</span><span>${html}</span></li>`;
+  let n = 0;
+  dlg({ title: "Template Notice", ok: "", cancel: "Close", wide: true,
+    html: `<div class="tn">
+      <div class="tn-head"><span class="tn-logo">${tplLogo(t)}</span><div><b>${esc(t.title)}</b><span class="muted">${esc(t.type === "stack" ? "Stack" : "Container")} template from ${esc(src ? src.name : t.src)}</span></div></div>
+      <dl class="tn-facts">${fact("Deployment", `<span class="mono">${esc($("#cpName").value || "")}</span>`)}${fact("App Folder", `<span class="mono">${esc(r.base)}/</span>`)}${fact("Image", t.image ? `<span class="mono">${esc(t.image)}</span>` : "")}${fact("Ports", t.ports?.length ? `<span class="mono">${esc(t.ports.join(", "))}</span>` : "")}${fact("Settings", nEnv ? `${nEnv} in the Environment tab` : "")}</dl>
+      ${mv.length ? `<h4 class="tn-h">${ico("drive")}Folders Moved <span class="tn-c">${mv.length}</span></h4>
+      <p class="tn-sub">The template kept data outside the app's own folder, so Pi Pilot moved ${mv.length === 1 ? "it" : "them"} into <span class="mono">${esc(r.base)}/</span>. Each folder is named after where it shows up inside the container.</p>
+      <div class="tn-moves">${mv.map(([a, b]) => `<div class="tn-mv"><span class="tn-from mono">${esc(a)}</span><span class="tn-to mono">${ico("chev")}${esc(b)}</span></div>`).join("")}</div>
+      ${more > 0 ? `<p class="tn-sub">The same change is made in ${more} more place${more === 1 ? "" : "s"} in the file.</p>` : ""}` : ""}
+      <h4 class="tn-h">${ico("check")}Before You Deploy</h4>
+      <ol class="tn-steps">${nEnv ? step(++n, `Fill in its ${nEnv} setting${nEnv === 1 ? "" : "s"} in the <b>Environment</b> tab.`) : ""}${step(++n, "Look over the file: every path, port and setting can still be changed.")}${step(++n, "Press <b>Check</b>. It tests the file on this server and starts nothing; then <b>Deploy</b>.")}</ol>
+      <p class="tn-foot">${ico("lock")}<span>The server's own files a template asks for, like the Docker socket or <span class="mono">/etc/localtime</span>, are never moved.</span></p>
+    </div>` });
 }
 function tplClose() { $("#tplScrim").classList.remove("on"); closeMenu(); }
 
@@ -188,7 +240,7 @@ $("#tplGrid").addEventListener("click", e => {
 });
 $("#tplSrcs").addEventListener("click", e => { if (e.target.closest("[data-srctog]")) { TPL.srcOpen = !TPL.srcOpen; tplSources(); } });
 let tplT = 0;
-$("#tplQ").addEventListener("input", () => { clearTimeout(tplT); tplT = setTimeout(() => { TPL.q = $("#tplQ").value.trim(); tplRender(); $("#tplGrid").scrollTop = 0; }, 120); });
+$("#tplQ").addEventListener("input", () => { TPL.q = $("#tplQ").value.trim(); TPL.page = 0; tplRender(); $("#tplGrid").scrollTop = 0; });
 $("#tplType").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; TPL.type = b.dataset.t; $$("#tplType button").forEach(x => x.classList.toggle("on", x === b)); tplRender(); });
 $("#tplRefresh").onclick = () => openTemplates(true);
 $("#tplBack").onclick = () => { tplShowList(); tplRender(); };
