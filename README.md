@@ -1,12 +1,15 @@
 # Pi Pilot
 
-**A Task Manager for your Linux servers, in the browser.** Live processes and performance, containers, services,
-updates, firewall, scheduled tasks, logs and a terminal, for a Raspberry Pi, home servers and cloud VMs, all in tabs on
-one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on the servers it manages.
-
-![Pi Pilot, dark theme: the Performance screen of a Raspberry Pi, with CPU, memory, disk, network and temperature graphs](docs/screenshot-dark.png)
+**Docker and server management for your Linux servers, in the browser.** Run, deploy, update and watch the
+containers on every server from one page, with no Portainer and no agent: compose files checked against the server
+before anything starts, one-click community app templates, automatic image updates with roll-back, and live
+per-container graphs. Alongside them: live processes and performance, services, updates, firewall, scheduled tasks,
+logs and a terminal, for a Raspberry Pi, home servers and cloud VMs, all in tabs on one page. **Agentless:** Pi Pilot
+talks plain SSH, so nothing is installed on the servers it manages.
 
 ![Pi Pilot, dark theme: the Containers screen, with live stats, image update badges and the selected container's logs](docs/screenshot-containers.png)
+
+![Pi Pilot, dark theme: the Performance screen of a Raspberry Pi, with CPU, memory, disk, network and temperature graphs](docs/screenshot-dark.png)
 
 ![Pi Pilot, light theme: the Performance screen in the light theme](docs/screenshot-light.png)
 
@@ -20,20 +23,15 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
 
 ## Highlights
 
-- **Many servers, one window.** Each server opens as a tab, like a browser. The Pi Pilot menu lists them all with a
-  status dot, a live reading and a notification bubble.
-- **Near-live, like Windows Task Manager.** The open tab updates every second (or 2 s, 5 s, or paused). Every other
-  server keeps a light watch in the background: a reading every few seconds, health checks and notifications.
-- **Agentless.** One SSH connection per server. Live readings use the server's own `python3` when it has one; nothing
-  is copied there or left running.
-- **Adapts to each server.** Screens and readings that don't apply are left out: no Wi-Fi card on a wired VM, no
-  temperature on a VM without a sensor, no Docker screen without Docker, Raspberry Pi tools only on a Pi.
-- **Built-in terminal.** Real terminal tabs (xterm.js) to the server or into a container, with a shell picker for
-  containers, copy and paste, a pop-out window and an extra key row on phones.
-- **Admin and read-only users, two-step sign-in.** Authenticator-app codes (TOTP) with recovery codes are required
-  for admins; Read Only users may skip them. Every change asks for a fresh code first (one from the last 5 minutes);
-  under App Settings → Users → **Code (OTP) Required For** an admin can turn the code off per task, such as
-  Containers, Services or Time Zone & Clock. All are on by default, and saving that choice always asks for a code.
+### Docker and containers
+
+- **Every container, on every server, in one place.** Start, stop, restart, pause, recreate and remove, one
+  container or many at once; live CPU, memory and restarts; logs with a filter; a shell inside any container; image
+  update badges; coloured tags for each deployment with whole-deployment start, stop and delete. Each container has a
+  **Performance** tab (CPU, memory, disk, network, plus cloudflared's tunnel by Cloudflare data centre and WireGuard by
+  peer) with a full-screen view, and host-network containers show the ports they really listen on. **Clean Up** finds
+  unused images, networks and volumes (volumes only when you tick them and type DELETE). No Portainer, agent or extra
+  container is needed on the servers.
 - **Deploy with Compose.** Paste or upload a compose file, name the deployment and press Check: Docker's own validator
   runs on the server, plus checks for ports in use (including ones only the host can see: host-network containers, WireGuard's kernel socket, and the ports a host-network service will open), container names, networks (driver, bridge name, overlapping
   subnets, clashes with the server's own network), fixed IP addresses (inside the subnet, not the gateway, not taken),
@@ -49,8 +47,9 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   for the server: ARM lists such as pi-hosted on a Raspberry Pi, x86 lists such as Portainer's and Lissy93's elsewhere,
   LinuxServer.io on both. While any server has Docker, Pi Pilot keeps those lists and all their icons on disk in the
   background (checked every 6 hours, downloaded again only when a list changed), so the gallery opens at once; it shows
-  when each list last changed. Pick an app, fill in its settings, and it opens as an ordinary compose file in the Compose window
-  to check and deploy. Data goes in `/data/<name>/`: folders a template keeps elsewhere (Portainer's, `/srv/lsio`, `/mnt/…`) move
+  when each list last changed. Pick an app, fill in its settings (a time zone is a searchable list of the server's zones), and it opens as an
+  ordinary compose file in the Compose window to check and deploy, with a short suggested name and a **Template Notice**
+  that lists what Pi Pilot changed. Data goes in `/data/<name>/`: folders a template keeps elsewhere (Portainer's, `/srv/lsio`, `/mnt/…`) move
   there, the server's own files (the Docker socket, `/etc/localtime`) stay, and Pi Pilot says what it changed, and every path can still be edited before deploying. Add lists or paste your own templates in
   App Settings → Containers.
 - **Automatic container updates.** Per container, or one setting for all: check the registry hourly, every 6 hours,
@@ -61,6 +60,23 @@ one page. **Agentless:** Pi Pilot talks plain SSH, so nothing is installed on th
   after an hour, with an email only for the final result. The old image is removed only after a successful update. Every run is kept in a
   history for 90 days, and one report per run (even when Pi Pilot updates itself) can go out by email or Telegram.
   Public registries only.
+
+### Servers and system
+
+- **Many servers, one window.** Each server opens as a tab, like a browser. The Pi Pilot menu lists them all with a
+  status dot, a live reading and a notification bubble.
+- **Near-live, like Windows Task Manager.** The open tab updates every second (or 2 s, 5 s, or paused). Every other
+  server keeps a light watch in the background: a reading every few seconds, health checks and notifications.
+- **Agentless.** One SSH connection per server. Live readings use the server's own `python3` when it has one; nothing
+  is copied there or left running.
+- **Adapts to each server.** Screens and readings that don't apply are left out: no Wi-Fi card on a wired VM, no
+  temperature on a VM without a sensor, no Docker screen without Docker, Raspberry Pi tools only on a Pi.
+- **Built-in terminal.** Real terminal tabs (xterm.js) to the server or into a container, with a shell picker for
+  containers, copy and paste, a pop-out window and an extra key row on phones.
+- **Admin and read-only users, two-step sign-in.** Authenticator-app codes (TOTP) with recovery codes are required
+  for admins; Read Only users may skip them. Every change asks for a fresh code first (one from the last 5 minutes);
+  under App Settings → Users → **Code (OTP) Required For** an admin can turn the code off per task, such as
+  Containers, Services or Time Zone & Clock. All are on by default, and saving that choice always asks for a code.
 - **Email and Telegram alerts, never a flood.** Per alert and per server: automatic container updates, security
   updates the server installed by itself, a weekly update report, and problems from the health check (sent once
   after 10 minutes, and again when fixed, at most one message every 30 minutes per server). Telegram messages use
@@ -154,7 +170,7 @@ sudo bash fwknop-server-setup.sh --clear-ip    # knock only: remove the trusted 
 | Group | Screens |
 |---|---|
 | Monitor | Processes (sortable, grouped, end/priority, details panel), Performance (CPU time split, caches and flaws; memory detail; disk IOPS and file system; network packets, link and Docker networks; temperature) |
-| Containers | Containers with start, stop, restart, pause, logs, live stats, image update badges, automatic updates, image pull with progress, shell, Compose stacks (view, edit, deploy, or start from a community template) with coloured stack tags, whole-deployment start/stop/restart/delete, Deploy History (log and compose file of each run), and Clean Up of unused images, networks and volumes (volumes only when ticked one by one and confirmed by typing DELETE) |
+| Containers | Containers with start, stop, restart, pause, logs, live stats, a Performance tab per container (CPU, memory, disk, network; cloudflared's tunnel by Cloudflare DC and WireGuard by peer for host-network containers) with a full-screen view, ports host-network containers listen on, image update badges, automatic updates, image pull with progress, shell, Compose stacks (view, edit, deploy, or start from a community template) with coloured stack tags, whole-deployment start/stop/restart/delete, Deploy History (log and compose file of each run), and Clean Up of unused images, networks and volumes (volumes only when ticked one by one and confirmed by typing DELETE) |
 | Network | Network And Routing (interfaces, routes, Docker networks map, speed test), Firewall |
 | Manage | Health Check, Updates And Software, Services, Startup, Scheduled Tasks (cron and timers, in plain words), Storage (drives, usage, drive speed test), Backup And Restore, Users And Logins, Logs |
 | System | Hardware, Overclock (Raspberry Pi only, with a trial boot that rolls back), System And Power |
