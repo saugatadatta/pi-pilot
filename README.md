@@ -7,6 +7,10 @@ per-container graphs. Alongside them: live processes and performance, services, 
 logs and a terminal, for a Raspberry Pi, home servers and cloud VMs, all in tabs on one page. **Agentless:** Pi Pilot
 talks plain SSH, so nothing is installed on the servers it manages.
 
+[![Watch the 78-second tour of Pi Pilot: containers, checked deploys, automatic updates, clean-up, the server tools and security](docs/tour.jpg)](https://technochat.in/pi-pilot/#watch)
+
+**[Watch the 78-second tour](https://technochat.in/pi-pilot/#watch)** on the website (it starts muted).
+
 ![Pi Pilot, dark theme: the Containers screen, with live stats, image update badges and the selected container's logs](docs/screenshot-containers.png)
 
 ![Pi Pilot, dark theme: the Performance screen of a Raspberry Pi, with CPU, memory, disk, network and temperature graphs](docs/screenshot-dark.png)
@@ -25,41 +29,69 @@ talks plain SSH, so nothing is installed on the servers it manages.
 
 ### Docker and containers
 
-- **Every container, on every server, in one place.** Start, stop, restart, pause, recreate and remove, one
-  container or many at once; live CPU, memory and restarts; logs with a filter; a shell inside any container; image
-  update badges; coloured tags for each deployment with whole-deployment start, stop and delete. Each container has a
-  **Performance** tab (CPU, memory, disk, network, plus cloudflared's tunnel by Cloudflare data centre and WireGuard by
-  peer) with a full-screen view, and host-network containers show the ports they really listen on. **Clean Up** finds
-  unused images, networks and volumes (volumes only when you tick them and type DELETE). No Portainer, agent or extra
-  container is needed on the servers.
-- **Deploy with Compose.** Paste or upload a compose file, name the deployment and press Check: Docker's own validator
-  runs on the server, plus checks for ports in use (including ones only the host can see: host-network containers, WireGuard's kernel socket, and the ports a host-network service will open), container names, networks (driver, bridge name, overlapping
-  subnets, clashes with the server's own network), fixed IP addresses (inside the subnet, not the gateway, not taken),
-  volumes, folders the container can't write to, mounts that miss the image's own data folder (`/backup` vs `/backups`),
-  unset variables, `$` signs in hashes, image tags, images with no build for the server's processor, and free disk space for the downloads. Missing folders
-  are created at deploy, owned by the user the container runs as (`user:`, PUID/PGID, or the user the image sets). Each problem shows its line, a plain
-  explanation and, where possible, a one-click fix. Deploy then pulls images with progress, starts everything and waits
-  until it keeps running (and passes its health check, where it has one). Everything it makes is tagged with the
-  deployment's name; stacks made by Compose or Portainer open from the container's menu (Portainer ones view-only).
-  Pi Pilot's own deployments can be renamed by redeploying under a new name: volumes are kept, and the old one comes
-  back if the new one fails.
-- **Deploy from a template.** **Deploy → From Template** opens the self-hosting community's Portainer app lists, picked
-  for the server: ARM lists such as pi-hosted on a Raspberry Pi, x86 lists such as Portainer's and Lissy93's elsewhere,
-  LinuxServer.io on both. While any server has Docker, Pi Pilot keeps those lists and all their icons on disk in the
-  background (checked every 6 hours, downloaded again only when a list changed), so the gallery opens at once; it shows
-  when each list last changed. Pick an app, fill in its settings (a time zone is a searchable list of the server's zones), and it opens as an
-  ordinary compose file in the Compose window to check and deploy, with a short suggested name and a **Template Notice**
-  that lists what Pi Pilot changed. Data goes in `/data/<name>/`: folders a template keeps elsewhere (Portainer's, `/srv/lsio`, `/mnt/…`) move
-  there, the server's own files (the Docker socket, `/etc/localtime`) stay, and Pi Pilot says what it changed, and every path can still be edited before deploying. Add lists or paste your own templates in
-  App Settings → Containers.
-- **Automatic container updates.** Per container, or one setting for all: check the registry hourly, every 6 hours,
-  daily or weekly, then either **download only** (only the newest image is kept, earlier downloads nothing uses are
-  deleted) or **download and redeploy** (Compose containers with `docker compose up -d`, others recreated with exactly
-  the same ports, volumes, networks and settings). If the new container doesn't keep running or fails its health
-  check, the old one is put back. A failed check is retried after 15, 30 and 60 minutes and a failed update once
-  after an hour, with an email only for the final result. The old image is removed only after a successful update. Every run is kept in a
-  history for 90 days, and one report per run (even when Pi Pilot updates itself) can go out by email or Telegram.
-  Public registries only.
+No Portainer, agent or extra container is needed on the servers.
+
+#### Every container, every server
+
+- Start, stop, restart, pause, recreate and remove, one container or many at once.
+- Live CPU, memory and restarts, with image update badges.
+- Logs with a filter, and a shell inside any container.
+- Coloured tags for each deployment. Start, stop or delete a whole deployment at once.
+- A **Performance** tab for each container: CPU, memory, disk and network, plus cloudflared's tunnel by Cloudflare
+  data centre and WireGuard by peer, with a full-screen view.
+- Host-network containers show the ports they really listen on.
+- **Clean Up** finds unused images, networks and volumes. Volumes go only when you tick them and type DELETE.
+
+#### Deploy with Compose
+
+- Paste or upload a compose file, name the deployment and press **Check**. Docker's own validator runs on the server,
+  plus checks for:
+  - ports in use, including ones only the host can see (host-network containers, WireGuard's kernel socket, and the
+    ports a host-network service will open)
+  - container names
+  - networks: driver, bridge name, overlapping subnets, clashes with the server's own network
+  - fixed IP addresses: inside the subnet, not the gateway, not taken
+  - volumes, folders the container can't write to, and mounts that miss the image's own data folder
+    (`/backup` vs `/backups`)
+  - unset variables, `$` signs in hashes and image tags
+  - images with no build for the server's processor, and free disk space for the downloads
+- Each problem shows its line, a plain explanation and, where possible, a one-click fix.
+- Missing folders are created at deploy, owned by the user the container runs as (`user:`, PUID/PGID, or the user
+  the image sets).
+- Deploy pulls images with progress, starts everything and waits until it keeps running (and passes its health check,
+  where it has one).
+- Everything it makes is tagged with the deployment's name. Stacks made by Compose or Portainer open from the
+  container's menu (Portainer ones view-only).
+- Rename a deployment by redeploying it under a new name: volumes are kept, and the old one comes back if the new one
+  fails.
+
+#### Deploy from a template
+
+- **Deploy → From Template** opens the self-hosting community's Portainer app lists, picked for the server: ARM lists
+  such as pi-hosted on a Raspberry Pi, x86 lists such as Portainer's and Lissy93's elsewhere, LinuxServer.io on both.
+- While any server has Docker, the lists and all their icons are kept on disk in the background (checked every 6
+  hours, downloaded again only when a list changed). The gallery opens at once and shows when each list last changed.
+- Pick an app and fill in its settings. A time zone is a searchable list of the server's zones.
+- The app opens as an ordinary compose file in the Compose window, with a short suggested name, ready to check and
+  deploy.
+- Data goes in `/data/<name>/`. Folders a template keeps elsewhere (Portainer's, `/srv/lsio`, `/mnt/…`) move there,
+  and the server's own files (the Docker socket, `/etc/localtime`) stay.
+- A **Template Notice** lists what Pi Pilot changed, and every path can still be edited before deploying.
+- Add lists or paste your own templates in App Settings → Containers.
+
+#### Automatic container updates
+
+- Per container, or one setting for all. Check the registry hourly, every 6 hours, daily or weekly.
+- **Download only:** only the newest image is kept, and earlier downloads nothing uses are deleted.
+- **Download and redeploy:** Compose containers with `docker compose up -d`, others recreated with exactly the same
+  ports, volumes, networks and settings.
+- If the new container doesn't keep running or fails its health check, the old one is put back. The old image is
+  removed only after a successful update.
+- A failed check is retried after 15, 30 and 60 minutes, and a failed update once after an hour. Email goes out only
+  for the final result.
+- Every run is kept in a history for 90 days. One report per run (even when Pi Pilot updates itself) can go out by
+  email or Telegram.
+- Public registries only.
 
 ### Servers and system
 
